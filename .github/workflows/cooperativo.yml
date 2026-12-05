@@ -1,7 +1,7 @@
 name: Cooperativo - Windows x64
 on:
   push:
-    branches: [cooperativo, integracao-upstream]]
+    branches: [cooperativo, integracao-upstream]
   schedule:
     - cron: '23 */6 * * *'
   workflow_dispatch:
