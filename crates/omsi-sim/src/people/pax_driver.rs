@@ -194,8 +194,18 @@ impl PeopleSim {
     ) {
         let _ = dt;
         let p = self.pax(i).unwrap().clone();
+        // The BR virtual desk must not be completed by a stock ticket or automatic change.
+        let br = self.coop_br_sale.as_ref().is_some_and(|s| s.passenger == self.people[i].id);
+        if br && p.sub == 4 {
+            if p.timer <= 0.0 { self.pay_coop_br_sale(i); }
+            return;
+        }
+        if br && p.sub == 5 {
+            self.finish_coop_br_sale(i);
+            return;
+        }
         // the game plays the driver in `auto` boarding (a setting; OMSI has no such mode)
-        let auto = self.boarding.eq_ignore_ascii_case("auto");
+        let auto = self.effective_boarding().eq_ignore_ascii_case("auto");
         let id = p.ticket_id as usize;
         // (the pack's ticket, or what a plugin made of it)
         let (name, value) = self.ticket_request(&p);
@@ -256,6 +266,23 @@ impl PeopleSim {
             if self.desk_busy.is_some_and(|d| d != self.people[i].id) {
                 return;
             }
+            // A virtual card customer uses the payment point but never occupies the cash
+            // ledger, creates coins, or waits for the conductor's release button.
+            if p.coop_card_fare.is_some() {
+                if self.coop_payment_active && self.coop_br_fare.is_some() && bn.id == BusId::Player {
+                    self.record_coop_card(i);
+                    self.route_to_place(i, bn);
+                    let pp = self.pax_mut(i).unwrap();
+                    pp.pt = p.pt_target.or(p.pt);
+                    pp.ticket = TICKET_NONE;
+                    pp.sub = 0;
+                    pp.reach = false;
+                    pp.talking = false;
+                    pp.look_driver = false;
+                    return;
+                }
+                self.pax_mut(i).unwrap().coop_card_fare = None;
+            }
             // A previous passenger's payment must be collected before another passenger starts
             // selling a ticket - by the driver; in `auto` boarding the game plays the driver
             // and takes it with the ticket, as before.
@@ -267,13 +294,15 @@ impl PeopleSim {
             if payment_still_on_desk && !auto {
                 return;
             }
+            let br_fare = if bn.id == BusId::Player { self.coop_br_fare } else { None };
             let k = 1 + self.rand() % 2;
-            self.say_ticket(i, id, k, p.plugin().voice.as_deref());
+            if br_fare.is_none() { self.say_ticket(i, id, k, p.plugin().voice.as_deref()); }
             self.ticket_requests += 1;
             self.request = Some((name, value));
             self.desk_busy = Some(self.people[i].id);
             self.pardons = 0;
             self.pardon_max = 0;
+            if let Some(fare) = br_fare { self.start_coop_br_sale(i, fare); }
             let pp = self.pax_mut(i).unwrap();
             pp.talking = true;
             pp.timer = 0.5;
@@ -285,7 +314,8 @@ impl PeopleSim {
                 return;
             }
             // whether the fare keeps a ticket (#2742) - read before the passenger is borrowed
-            let keeps_ticket = !self.no_ticket;
+            let keeps_ticket = !self.effective_no_ticket();
+            let exact_fare = self.effective_exact_fare();
             // the money on the desk (sub_7e8254)
             let point = bn.cabin.money_var.clone();
             let mut paid = value;
@@ -300,7 +330,7 @@ impl PeopleSim {
                     m.exact_coins_for(value)
                 } else if let Some(payment) = payment {
                     m.exact_coins_for(payment)
-                } else if self.exact_fare {
+                } else if exact_fare {
                     m.exact_coins_for(value)
                 } else {
                     m.omsi_coins_for(value)
@@ -352,10 +382,11 @@ impl PeopleSim {
             }
             self.pardons = 0;
         } else if p.sub == 6 && p.timer <= 0.0 {
+            let no_ticket = self.effective_no_ticket();
             let pp = self.pax_mut(i).unwrap();
             pp.reach = false;
             pp.taking_ticket = None;
-            if self.no_ticket {
+            if no_ticket {
                 self.fares_no_ticket += 1;
             } else {
                 self.tickets_sold += 1;
@@ -364,7 +395,7 @@ impl PeopleSim {
             }
             self.ticket_cash += value;
             if let Some(ticket_type) = p.taking_ticket {
-                if !self.no_ticket {
+                if !no_ticket {
                     self.sale_events
                         .push((bn.id, SaleEvent::PassengerTookTicket(ticket_type)));
                 }
@@ -415,16 +446,18 @@ impl PeopleSim {
             self.change_due = None;
             self.request = None;
             self.desk_busy = None;
+            if br { self.coop_br_sale = None; }
             self.boarded += 1;
             self.served += 1;
             self.route_to_place(i, bn);
+            let point=if br {self.coop_br_point.map(|(k,_)|k).or(p.pt).or_else(||bn.cabin.sale.and_then(|s|s.0))} else {bn.cabin.sale.and_then(|s|s.0)};
             let pp = self.pax_mut(i).unwrap();
             pp.reach = false;
             pp.talking = false;
             pp.look_driver = false;
             pp.sub = 0;
             pp.ticket = TICKET_NONE;
-            pp.pt = bn.cabin.sale.and_then(|s| s.0);
+            pp.pt = point;
         } else if (p.sub == 5 || p.sub == 7) && (p.timer <= 0.0 || (too_much && self.pardons == 0))
         {
             // asking again (0x62ce80)

@@ -228,7 +228,11 @@ impl PeopleSim {
     /// What the driver should do now, for the HUD: a passenger waiting at the cash desk
     /// for the ticket (only when the driver has to sell it).
     pub fn hint(&self) -> Option<String> {
-        if !self.boarding.eq_ignore_ascii_case("pay") {
+        if self.coop_br_fare.is_some() || self.coop_br_sale.is_some() {
+            return self.coop_br_sale.as_ref().filter(|s| s.received.is_some() && !s.released)
+                .map(|_| "Cooperativo: aguardando liberação da catraca".into());
+        }
+        if !self.effective_boarding().eq_ignore_ascii_case("pay") {
             return None;
         }
         self.people.iter().find(|p| matches!(&p.state, State::Pax(x) if x.inside == Some(BusId::Player) && x.ticket == TICKET_BUY && x.sub == 5))?;
@@ -256,7 +260,7 @@ impl PeopleSim {
         let avatars = self
             .avatar_cmds
             .values()
-            .filter_map(|c| c.seat)
+            .filter_map(|c| c.seat.filter(|&(_,k)| k != super::avatar::COOP_SEAT))
             .filter(|s| s.0 == BusId::Player)
             .map(|s| s.1);
         seat_numbers(&cabin.seats, sitting.chain(avatars))

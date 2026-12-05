@@ -96,6 +96,13 @@ impl PeopleSim {
             pax_busy: HashMap::new(),
             pax_places: HashMap::new(),
             desk_busy: None,
+            coop_payment_active: false,
+            coop_card_count: 0,
+            coop_card_cents: 0,
+            coop_br_fare: None,
+            coop_br_physical: false,
+            coop_br_point: None,
+            coop_br_sale: None,
             pardons: 0,
             pardon_max: 0,
             started: false,
@@ -898,6 +905,10 @@ impl PeopleSim {
             self.free_seat(b, k);
         }
         if self.desk_busy == Some(id) {
+            if self.coop_br_sale.as_ref().is_some_and(|s| s.passenger == id) {
+                self.coop_br_sale = None;
+                self.paid = None;
+            }
             self.desk_busy = None;
             self.request = None;
             self.change_due = None;

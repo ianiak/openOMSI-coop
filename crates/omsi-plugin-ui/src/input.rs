@@ -179,6 +179,8 @@ mod tests {
             seen: panels.frame,
             full_h: h,
             room: f32::INFINITY,
+            coop_compact: None,
+            coop_anim: 0.0,
         };
         panels.cards.insert(Key::Panel(owner, id.to_string()), card);
     }
@@ -304,6 +306,8 @@ mod tests {
             seen: panels.frame,
             full_h: 0.0,
             room: f32::INFINITY,
+            coop_compact: None,
+            coop_anim: 0.0,
         };
         panels.cards.insert(Key::Panel(1, "phone".into()), card);
         assert!(panels.grabs_at(&ui, 20.0, 10.0), "its tab");

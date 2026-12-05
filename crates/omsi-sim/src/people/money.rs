@@ -19,6 +19,8 @@ pub struct Money {
     /// change, the `[mesh_ident]` of the mesh it lies on)
     pub placed: Vec<(usize, Mat4, usize, bool, Option<String>)>,
     pub hidden: Vec<usize>,
+    /// Change on the virtual tray when the vehicle has no physical tray.
+    virtual_change: Vec<usize>,
     rng: u64,
 }
 
@@ -42,6 +44,7 @@ impl Money {
             meshes: HashMap::new(),
             placed: Vec::new(),
             hidden: Vec::new(),
+            virtual_change: Vec::new(),
             rng: 0x5151_7777,
         }
     }
@@ -173,7 +176,7 @@ impl Money {
 
     /// How many coins lie on the change tray.
     pub fn change_count(&self) -> usize {
-        self.placed.iter().filter(|p| p.3).count()
+        self.placed.iter().filter(|p| p.3).count() + self.virtual_change.len()
     }
 
     pub fn value_of(&self, coins: &[usize]) -> f32 {
@@ -201,6 +204,7 @@ impl Money {
 
     /// Remove the payment (driver takes it) or the change (passenger takes it).
     pub fn clear(&mut self, change: bool) {
+        if change { self.virtual_change.clear(); }
         let (gone, keep): (Vec<_>, Vec<_>) = self.placed.drain(..).partition(|p| p.3 == change);
         self.hidden.extend(gone.into_iter().map(|p| p.0));
         self.placed = keep;
@@ -216,7 +220,12 @@ impl Money {
 
     pub fn change_value(&self) -> f32 {
         let coins: Vec<usize> = self.placed.iter().filter(|p| p.3).map(|p| p.2).collect();
-        self.value_of(&coins)
+        self.value_of(&coins) + self.value_of(&self.virtual_change)
+    }
+
+    /// Native change accounting, without a physical point on the vehicle.
+    pub fn add_virtual_change(&mut self, coins: &[usize]) {
+        self.virtual_change.extend_from_slice(coins);
     }
 
     pub fn change_left_coins(&mut self, owed: f32) -> Vec<usize> {
@@ -246,6 +255,7 @@ mod tests {
             meshes: HashMap::new(),
             placed: Vec::new(),
             hidden: Vec::new(),
+            virtual_change: Vec::new(),
             rng: 7,
         };
         let mut top = f32::MIN;
@@ -268,6 +278,7 @@ mod tests {
             meshes: HashMap::new(),
             placed: Vec::new(),
             hidden: Vec::new(),
+            virtual_change: Vec::new(),
             rng: 7,
         };
         m.placed.push((10, Mat4::IDENTITY, 0, false, None));
@@ -316,8 +327,22 @@ mod tests {
             meshes: HashMap::new(),
             placed: Vec::new(),
             hidden: Vec::new(),
+            virtual_change: Vec::new(),
             rng: 0x5151_7777,
         }
+    }
+
+    #[test]
+    fn cooperative_virtual_tray_uses_native_change_accounting() {
+        let mut m = money_with_currency(&[1.0, 2.0], &[5.0]);
+        m.add_virtual_change(&[0, 1, 2]);
+        assert_eq!(m.change_count(), 3);
+        assert_eq!(m.change_value(), 8.0);
+        m.clear(false);
+        assert_eq!(m.change_value(), 8.0);
+        m.clear(true);
+        assert_eq!(m.change_count(), 0);
+        assert_eq!(m.change_value(), 0.0);
     }
 
     /// The rest of the change is handed out down to the tolerance the passenger counts it

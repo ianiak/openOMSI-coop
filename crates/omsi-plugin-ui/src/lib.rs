@@ -105,6 +105,7 @@ pub struct Laid {
     pub h: f32,
     pub radius: f32,
     pub background: Color,
+    pub background_gradient: Option<(Color, Color)>,
     pub accent: Option<Color>,
     pub items: Vec<Item>,
     /// The clickable parts, in the order they are drawn (the last one under the mouse wins).
@@ -684,6 +685,7 @@ fn layout_typing_with_theme(
         .background
         .map(color)
         .unwrap_or(l.colors.card.alpha(backdrop.min(1.0 / l.colors.card.0[3])));
+    out.background_gradient = p.background_gradient.map(|(top, bottom)| (color(top), color(bottom)));
     out.accent = p.accent.map(color);
     out
 }
@@ -771,6 +773,7 @@ fn toast_panel_with_theme(t: &Toast, pal: Palette) -> Panel {
         padding: 12.0,
         gap: 4.0,
         background: None,
+        background_gradient: None,
         radius: 10.0,
         accent: Some(accent),
         visible: true,
@@ -872,7 +875,11 @@ pub fn draw_card(
     }
     put(&p, n, 0, 0);
     let n = p.len();
-    p.rect(card, laid.background);
+    if let Some((top, bottom)) = laid.background_gradient {
+        p.gradient(card, top, bottom);
+    } else {
+        p.rect(card, laid.background);
+    }
     if let Some(a) = laid.accent {
         p.rect(Rect::new(card.x, card.y, STRIPE, card.h), a);
     }
@@ -1000,6 +1007,8 @@ struct Card {
     /// room there it was cut off to (infinite for a card of its own).
     full_h: f32,
     room: f32,
+    coop_compact: Option<bool>,
+    coop_anim: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1180,7 +1189,20 @@ impl PluginPanels {
                 seen: 0,
                 full_h: 0.0,
                 room: 0.0,
+                coop_compact: None,
+                coop_anim: 0.0,
             });
+            // The two Cooperativo panels use the same id when collapsed or expanded.
+            // Animate the real origin so clicks and dragging follow the displayed card.
+            let is_coop = matches!(e.id.as_str(), "coop_panel" | "coop_info_panel")
+                && e.panel.draggable && dock.is_none();
+            if is_coop {
+                let compact = pui::coop::compact(&e.panel);
+                if card.coop_compact.is_some_and(|old| old != compact) {
+                    card.coop_anim = 0.22;
+                }
+                card.coop_compact = Some(compact);
+            } else { card.coop_compact = None; card.coop_anim = 0.0; }
             // (the most a panel in the board may be high, in its own pixels)
             let room = dock.map_or(f32::INFINITY, |d| (d.room / ck).floor().max(1.0));
             if card.revision != e.revision
@@ -1253,6 +1275,15 @@ impl PluginPanels {
                         card.laid.h,
                         screen,
                     );
+                    let mut at = at;
+                    if card.coop_anim > 0.0 {
+                        let t = (card.coop_anim / 0.22).clamp(0.0, 1.0);
+                        let offset = 24.0 * t * t * (3.0 - 2.0 * t);
+                        let right = (screen.x - card.laid.w).max(0.0);
+                        let direction = if at.x + 24.0 <= right { 1.0 } else { -1.0 };
+                        at.x = (at.x + direction * offset).clamp(0.0, right);
+                        card.coop_anim = (card.coop_anim - f.dt.max(0.0)).max(0.0);
+                    }
                     card.origin =
                         Vec2::new(f.hud[0] + (at.x * k).round(), f.hud[1] + (at.y * k).round());
                 }
@@ -1294,6 +1325,8 @@ impl PluginPanels {
                 seen: 0,
                 full_h: 0.0,
                 room: f32::INFINITY,
+                coop_compact: None,
+                coop_anim: 0.0,
             });
             if card.scale != k || card.backdrop != f.backdrop || card.pal != f.palette {
                 card.laid = layout_with_theme(

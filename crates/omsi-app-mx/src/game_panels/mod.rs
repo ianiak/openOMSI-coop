@@ -234,6 +234,7 @@ pub(super) fn card(
         padding: 14.0,
         gap: 8.0,
         background: Some(background),
+        background_gradient: None,
         radius: 12.0,
         accent: None,
         visible: true,

@@ -821,6 +821,75 @@ pub static FNS: &[ApiFn] = &[
             multi(r.map(|(n, p)| [Value::Str(n), Value::from(p)]))
         }
     ),
+    def!("bus.coop_cashdesk", "vehicle", [], "table or nil",
+        "Native cash desk: busy, passenger, phase, ticket_index, name, price, received, change_required, change_given, currency, denominations, payment_on_desk.",
+        NEW, None, false, |c, a| c.io().coop_cashdesk()),
+    def!("bus.coop_driver", "vehicle", [], "integer or nil",
+        "Owner of the remote bus occupied by the local player.",
+        NEW, None, false, |c, a| c.io().coop_driver().map(Value::from)),
+    def!("bus.coop_crew", "vehicle", [], "integer or nil",
+        "Native conductor of the local bus.",
+        NEW, None, false, |c, a| c.io().coop_crew().map(Value::from)),
+    def!("bus.coop_peer_inside", "vehicle", [p("peer", "integer")], "boolean",
+        "Whether a remote player is aboard the local bus according to the native LAN check.",
+        NEW, None, false, |c, a| {
+            let id = a.int(0)?;
+            Ok::<_, ApiError>(u32::try_from(id).ok().is_some_and(|id| c.io().coop_peer_inside(id)))
+        }),
+    def!("bus.coop_authorize", "vehicle", [p("peer", "integer"), p("enabled", "bool")], "boolean",
+        "Assign or revoke the native conductor of the local bus; assignment requires that the peer is aboard.",
+        NEW, VehicleWrite, false, |c, a| {
+            let id = a.int(0)?; let enabled = a.flag(1, false);
+            Ok::<_, ApiError>(u32::try_from(id).ok().is_some_and(|id| c.io().coop_authorize(id, enabled)))
+        }),
+    def!("bus.coop_coin", "vehicle", [p("passenger", "integer"), p("index", "integer")], "boolean",
+        "Queue one denomination (zero-based currency index) on the native change tray for the active passenger. Does not accept overpayment.",
+        NEW, VehicleWrite, false, |c, a| {
+            let id = u32::try_from(a.int(0)?); let index = usize::try_from(a.int(1)?);
+            Ok::<_, ApiError>(match (id, index) { (Ok(id), Ok(index)) => c.io().coop_coin(id, index), _ => false })
+        }),
+    def!("bus.coop_clear_change", "vehicle", [p("passenger", "integer")], "boolean",
+        "Remove only the change for the active passenger, never the payment.",
+        NEW, VehicleWrite, false, |c, a| {
+            let id = a.int(0)?;
+            Ok::<_, ApiError>(u32::try_from(id).ok().is_some_and(|id| c.io().coop_clear_change(id)))
+        }),
+    def!("bus.coop_payment_session", "vehicle", [p("enabled", "boolean")], "boolean",
+        "Temporary manual cooperative payment policy, only for a native authorized crew; no saved settings are changed.",
+        NEW, VehicleWrite, false, |c, a| {
+            let enabled = a.flag(0, false);
+            Ok::<_, ApiError>(c.io().coop_payment_session(enabled))
+        }),
+    def!("bus.coop_br_fare", "vehicle", [p("cents", "integer")], "boolean",
+        "Enable the virtual Brazilian fare (400..880 cents by tens; 0 disables). Existing transactions keep their fare.",
+        NEW, VehicleWrite, false, |c, a| {
+            Ok::<_, ApiError>(u32::try_from(a.int(0)?).ok().is_some_and(|v| c.io().coop_br_fare(v)))
+        }),
+    def!("bus.coop_br_physical_fare", "vehicle", [p("cents", "integer")], "boolean",
+        "Enable Brazilian fares and original physical denomination buttons; 0 disables.",
+        NEW, VehicleWrite, false, |c, a| {
+            Ok::<_, ApiError>(u32::try_from(a.int(0)?).ok().is_some_and(|v| c.io().coop_br_physical_fare(v)))
+        }),
+    def!("bus.coop_br_release", "vehicle", [p("passenger", "integer")], "boolean",
+        "Approve the virtual Brazilian fare only once and only with exact change for the active passenger.",
+        NEW, VehicleWrite, false, |c, a| {
+            Ok::<_, ApiError>(u32::try_from(a.int(0)?).ok().is_some_and(|v| c.io().coop_br_release(v)))
+        }),
+    def!("bus.coop_drawer_model", "vehicle", [], "string or nil", "Model of the authorized remote bus.", NEW, None, false, |c, _a| c.io().coop_drawer_model()),
+    def!("bus.coop_drawer_origin", "vehicle", [], "string or nil", "Initial desk coordinate in the remote bus frame.", NEW, None, false, |c, _a| c.io().coop_drawer_origin()),
+    def!("bus.coop_drawer_set", "vehicle", [p("config", "string")], "boolean", "Set or hide local cooperative drawer preview.", NEW, VehicleWrite, false, |c, a| { let cfg=a.str(0)?; Ok::<_,ApiError>(c.io().coop_drawer_set(&cfg)) }),
+    def!("bus.coop_drawer_click", "vehicle", [], "string or nil", "Take the next local cash click (passenger,denomination index).", NEW, VehicleWrite, false, |c, _a| c.io().coop_drawer_click()),
+    def!("bus.coop_mesh_action", "vehicle", [p("action", "string")], "boolean", "Local conductor mesh editor: start, stop, confirm, cancel, undo, restore.", NEW, VehicleWrite, false, |c,a| { let action=a.str(0)?; Ok::<_,ApiError>(c.io().coop_mesh_action(&action)) }),
+    def!("bus.coop_mesh_export", "vehicle", [], "string or nil", "Confirmed hidden mesh keys for authorized conductor.", NEW, None, false, |c,_a| c.io().coop_mesh_export()),
+    def!("bus.coop_mesh_import", "vehicle", [p("peer", "integer"),p("data", "string")], "boolean", "Apply validated visibility snapshot on driver's bus.", NEW, VehicleWrite, false, |c,a| {let id=u32::try_from(a.int(0)?).ok();let data=a.str(1)?;Ok::<_,ApiError>(id.is_some_and(|id|c.io().coop_mesh_import(id,&data)))}),
+    def!("bus.coop_drawer_payment_point", "vehicle", [], "string or nil", "Configured counter in unfolded cabin coordinates.", NEW, None, false, |c,_a| c.io().coop_drawer_payment_point()),
+    def!("bus.coop_br_point", "vehicle", [p("config", "string")], "boolean", "Validate virtual payment node near counter.", NEW, VehicleWrite, false, |c,a| {let cfg=a.str(0)?;Ok::<_,ApiError>(c.io().coop_br_point(&cfg))}),
+    def!("bus.coop_mesh_status", "vehicle", [], "string or nil", "Hidden count and selected mesh filename of the local conductor editor.", NEW, None, false, |c,_a| c.io().coop_mesh_status()),
+    def!("bus.coop_mesh_drawer_key", "vehicle", [], "string or nil", "Validated selected drawer mesh identifier.", NEW, None, false, |c,_a| c.io().coop_mesh_drawer_key()),
+    def!("bus.coop_mesh_seat_origin", "vehicle", [], "string or nil", "Estimated seat hip point from the selected conductor mesh.", NEW, None, false, |c,_a| c.io().coop_mesh_seat_origin()),
+    def!("bus.coop_seat_origin", "vehicle", [], "string or nil", "Initial hip point and yaw in remote cabin coordinates.", NEW, None, false, |c,_a| c.io().coop_seat_origin()),
+    def!("bus.coop_seat_status", "vehicle", [], "string or nil", "Local custom seat state.", NEW, None, false, |c,_a| c.io().coop_seat_status()),
+    def!("bus.coop_seat_action", "vehicle", [p("action", "string")], "boolean", "Configure, sit, stand or reset the local conductor seat.", NEW, VehicleWrite, false, |c,a| { let action=a.str(0)?; Ok::<_,ApiError>(c.io().coop_seat_action(&action)) }),
     def!(
         "bus.sales",
         "vehicle",

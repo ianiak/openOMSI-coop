@@ -20,6 +20,7 @@ pub use theme::{ThemeInfo, themes_for_load};
 mod dock;
 pub use dock::Dock;
 mod read;
+pub mod coop;
 use read::patch;
 pub use read::{ToastSpec, panel_from_source, parse_panel, parse_toast};
 
@@ -162,6 +163,8 @@ pub struct Panel {
     pub gap: f32,
     /// None: the game's own card colour.
     pub background: Option<Rgba>,
+    /// Optional vertical gradient, separate from the solid fallback.
+    pub background_gradient: Option<(Rgba, Rgba)>,
     pub radius: f32,
     /// A stripe along the left edge.
     pub accent: Option<Rgba>,
@@ -190,6 +193,7 @@ impl Default for Panel {
             padding: 12.0,
             gap: 6.0,
             background: None,
+            background_gradient: None,
             radius: 12.0,
             accent: None,
             visible: true,

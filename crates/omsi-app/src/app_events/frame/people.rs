@@ -186,6 +186,21 @@ pub(super) fn humans(cx: HumansCx, dt: f32) {
         cx.gfx.renderer.as_ref(),
         cx.gfx.scene.as_mut(),
     ) {
+        // Revoke the runtime override even if Lua misses a disconnect or disembark event.
+        if h.coop_payment_active {
+            let valid = cx.net.lan.as_ref().is_some_and(|lan| {
+                let owner = cx.people.on_foot.is_none() && cx.net.crew.conductor().is_some_and(|id| {
+                    omsi_lan::passenger::aboard_inside(lan, id, cx.player.player.as_ref().map(|p| &p.vehicle))
+                });
+                let passenger = cx.people.on_foot.is_some() && cx.net.inside_remote
+                    .is_some_and(|id| cx.net.conductors.get(&id) == Some(&lan.my_id));
+                owner || passenger
+            });
+            if !valid { h.coop_payment_active = false; }
+        }
+        if h.coop_br_fare.is_some() && (cx.net.crew.conductor().is_none() || cx.net.lan.is_none() || cx.people.on_foot.is_some()) {
+            h.set_coop_br_fare(None);
+        }
         // (where the camera is, as Omsi.exe fills the stops round the tile it shows - at the
         // bus's height, not up in the sky of the map view. Kept at the player's bus, the stops
         // an AI bus was watched at from the free camera stood empty: nobody got on or off
@@ -369,7 +384,8 @@ pub(super) fn humans(cx: HumansCx, dt: f32) {
                     coins.extend(m.change_left_coins(owed - given));
                 }
             }
-            h.give_change(w, r, scene, &coins);
+            // BR virtual coins are recorded by the cooperative ledger, never by stock mesh clicks.
+            if h.coop_br_sale.is_none() { h.give_change(w, r, scene, &coins); }
         }
         // the view sync of the people: the coins and ticket blocks of the player's bus,
         // then everybody's pose (see `view_sync`), in the frame's last tick only

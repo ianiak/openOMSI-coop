@@ -758,6 +758,8 @@ mod tests {
             seen: panels.frame,
             full_h: 0.0,
             room: f32::INFINITY,
+            coop_compact: None,
+            coop_anim: 0.0,
         };
         panels.cards.insert(Key::Panel(1, "phone".into()), card);
         assert!(panels.grabs_at(&ui, 68.0, y));

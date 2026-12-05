@@ -396,6 +396,10 @@ impl App {
         if self.plugin_lan_message(from, text) {
             return;
         }
+        if let Some(event) = text.strip_prefix("coop-click ") {
+            crate::coop_switch::receive(self, from, event);
+            return;
+        }
         let Some(command) = Command::parse(from, text) else {
             log::info!("LAN: command '{text}' from player {from} not taken");
             return;

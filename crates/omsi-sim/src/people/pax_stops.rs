@@ -373,6 +373,10 @@ impl PeopleSim {
     /// sub_5ce4e0: stamp (stamper_prop) or buy (ticketbuy_prop) at a bus that has a
     /// validator / a cash desk, else nothing to do; the ticket bought (sub_5ce2dc).
     pub fn decide_pax_ticket(&mut self, i: usize, bn: &BusNow) -> (u8, u8) {
+        // BR mode: all newly boarding riders of the player's bus pay the same fare.
+        if bn.id == BusId::Player && self.coop_br_fare.is_some() && (self.coop_br_point.is_some() || bn.cabin.sale.and_then(|s| s.0).is_some()) {
+            return (TICKET_BUY, 1);
+        }
         let Some(tp) = self.tickets.clone() else {
             return (TICKET_NONE, 0);
         };
@@ -386,7 +390,7 @@ impl PeopleSim {
         // (the sale also needs the option on, `boarding` not "walk")
         if bn.cabin.sale.is_some()
             && r < tp.ticketbuy_prop
-            && !self.boarding.eq_ignore_ascii_case("walk")
+            && !(if bn.id == BusId::Player { self.effective_boarding() } else { self.boarding.as_str() }).eq_ignore_ascii_case("walk")
         {
             let age = self.people[i].age;
             if let Some(t) = self.pick_ticket(age) {

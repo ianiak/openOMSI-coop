@@ -962,6 +962,54 @@ impl PluginIo for Io<'_> {
     fn bus_tickets(&self) -> (Vec<op::Ticket>, Option<(String, f32)>) {
         self.app().map(pbus::tickets).unwrap_or_default()
     }
+    fn coop_cashdesk(&self) -> Option<omsi_plugin::api::Value> {
+        pbus::coop_cashdesk(self.app()?)
+    }
+    fn coop_driver(&self) -> Option<u32> {
+        let app = self.app()?;
+        app.net.lan.as_ref()?;
+        app.net.inside_remote
+    }
+    fn coop_crew(&self) -> Option<u32> { self.app()?.net.crew.conductor() }
+    fn coop_peer_inside(&self, peer: u32) -> bool {
+        self.app().is_some_and(|a| pbus::coop_peer_inside(a, peer))
+    }
+    fn coop_authorize(&mut self, peer: u32, enabled: bool) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_authorize(a, peer, enabled))
+    }
+    fn coop_coin(&mut self, passenger: u32, index: usize) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_coin(a, passenger, index))
+    }
+    fn coop_clear_change(&mut self, passenger: u32) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_clear_change(a, passenger))
+    }
+    fn coop_payment_session(&mut self, enabled: bool) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_payment_session(a, enabled))
+    }
+    fn coop_br_fare(&mut self, fare: u32) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_br_fare(a, fare))
+    }
+    fn coop_br_physical_fare(&mut self, fare: u32) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_br_physical_fare(a, fare))
+    }
+    fn coop_br_release(&mut self, passenger: u32) -> bool {
+        self.app_mut().is_some_and(|a| pbus::coop_br_release(a, passenger))
+    }
+    fn coop_drawer_model(&self) -> Option<String> { crate::coop_drawer::model(self.app()?) }
+    fn coop_drawer_origin(&self) -> Option<String> { crate::coop_drawer::origin(self.app()?) }
+    fn coop_drawer_set(&mut self, cfg:&str) -> bool { self.app_mut().is_some_and(|a| crate::coop_drawer::set(a,cfg)) }
+    fn coop_drawer_click(&mut self) -> Option<String> { crate::coop_drawer::take_click(self.app_mut()?) }
+    fn coop_mesh_action(&mut self, action: &str) -> bool { self.app_mut().is_some_and(|a| crate::coop_mesh::action(a, action)) }
+    fn coop_mesh_status(&self) -> Option<String> { crate::coop_mesh::status(self.app()?) }
+    fn coop_mesh_export(&self)->Option<String> {crate::coop_mesh::export_hidden(self.app()?)}
+    fn coop_mesh_import(&mut self,peer:u32,data:&str)->bool {self.app_mut().is_some_and(|a|crate::coop_mesh::import_hidden(a,peer,data))}
+    fn coop_drawer_payment_point(&self)->Option<String> {crate::coop_drawer::payment_point(self.app()?)}
+    fn coop_br_point(&mut self,cfg:&str)->bool {self.app_mut().is_some_and(|a|pbus::coop_br_point(a,cfg))}
+    fn coop_mesh_drawer_key(&self)->Option<String> {crate::coop_mesh::drawer_key(self.app()?)}
+    fn coop_mesh_seat_origin(&self) -> Option<String> { crate::coop_mesh::seat_origin(self.app()?) }
+    fn coop_seat_origin(&self) -> Option<String> { self.app()?.coop_seat_origin() }
+    fn coop_seat_status(&self) -> Option<String> { self.app()?.coop_seat_status() }
+    fn coop_seat_action(&mut self, action:&str) -> bool { self.app_mut().is_some_and(|a|a.coop_seat_action(action)) }
     fn bus_sales(&self) -> Option<(u32, f64)> {
         self.app()?
             .session

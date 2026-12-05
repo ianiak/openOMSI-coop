@@ -1642,6 +1642,7 @@ impl App {
     /// focus again the mouse and the keyboard work nothing (see `input_away`). A game
     /// controller's axes stay theirs.
     pub(crate) fn input_lost(&mut self) {
+        crate::coop_switch::cancel(self);
         self.input.input_away = true;
         self.release_vehicle_keys();
         self.input.keys.clear();

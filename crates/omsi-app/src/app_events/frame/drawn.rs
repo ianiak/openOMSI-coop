@@ -6,6 +6,8 @@ impl App {
     pub(super) fn frame_drawn(&mut self) {
         let sim = self.player_to_drawn_pose();
         let behind = self.traffic_drawn_behind();
+        let drawer_owner = crate::coop_drawer::active_owner(self);
+        let shared_crew=self.net.crew.conductor().filter(|&id| self.session.on_foot.is_none() && crate::plugin_io::bus::coop_peer_inside(self,id));
         if let (Some(r), Some(scene)) = (self.renderer.as_ref(), self.scene.as_mut()) {
             if let Some(t) = self.session.traffic.as_mut() {
                 t.sim.show_between_at(behind);
@@ -19,6 +21,18 @@ impl App {
                     None => traffic.and_then(|t| t.sim.cars.iter().find(|c| c.id == id)).map(|c| &c.vehicle),
                 },
             };
+            let coop_bus = drawer_owner.and_then(|id| remotes.get(&id).map(|v| (id,v.vehicle())));
+            self.gfx.sim_view.lan.coop_mesh.restore_partial(r,scene);
+            self.gfx.sim_view.lan.sync_coop_mesh(coop_bus,r,scene);
+            self.gfx.sim_view.lan.coop_mesh.sync_shared(shared_crew,player,r,scene);
+            let lan=&self.gfx.sim_view.lan;
+            let requested=lan.coop_mesh.replacement_requested();
+            let local=coop_bus.and_then(|(id,b)|lan.coop_mesh.replacement_frame(id,b,lan.coop_instances(id,lan.coop_mesh.replacement_section()?)?,scene));
+            let shared=lan.coop_mesh.shared_frame(player,scene);
+            let light=player.map_or(0.0,|p|p.vehicle.interior_light()*0.5);
+            self.gfx.coop_drawer.sync(coop_bus,requested,local,shared,light,r,scene);
+            let shown=self.gfx.coop_drawer.box_drawn(scene);
+            self.gfx.sim_view.lan.apply_coop_partials(coop_bus,player,shown && requested && local.is_some(),shown && (!requested || local.is_none()) && shared.is_some(),r,scene);
             let avatar = self.session.humans.as_ref().and_then(|h| h.avatars.get(&AVATAR_KEY).copied());
             let moved = self.gfx.sim_view.people.follow_buses(vehicle_of, avatar, r, scene);
             if let (Some(h), Some(w), Some(p)) = (self.session.humans.as_mut(), self.world.as_ref(), self.player.as_ref()) {

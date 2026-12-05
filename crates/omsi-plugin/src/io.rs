@@ -319,6 +319,33 @@ pub trait PluginIo {
     fn bus_tickets(&self) -> (Vec<Ticket>, Option<(String, f32)>) {
         (Vec::new(), None)
     }
+    /// Native cash desk snapshot and conductor access (experimental cooperative extension).
+    fn coop_cashdesk(&self) -> Option<Value> { None }
+    fn coop_driver(&self) -> Option<u32> { None }
+    fn coop_crew(&self) -> Option<u32> { None }
+    fn coop_peer_inside(&self, _peer: u32) -> bool { false }
+    fn coop_authorize(&mut self, _peer: u32, _enabled: bool) -> bool { false }
+    fn coop_coin(&mut self, _passenger: u32, _index: usize) -> bool { false }
+    fn coop_clear_change(&mut self, _passenger: u32) -> bool { false }
+    fn coop_payment_session(&mut self, _enabled: bool) -> bool { false }
+    fn coop_br_fare(&mut self, _fare: u32) -> bool { false }
+    fn coop_br_physical_fare(&mut self, _fare: u32) -> bool { false }
+    fn coop_br_release(&mut self, _passenger: u32) -> bool { false }
+    fn coop_drawer_model(&self) -> Option<String> { None }
+    fn coop_drawer_origin(&self) -> Option<String> { None }
+    fn coop_drawer_set(&mut self, _cfg: &str) -> bool { false }
+    fn coop_drawer_click(&mut self) -> Option<String> { None }
+    fn coop_mesh_action(&mut self, _action: &str) -> bool { false }
+    fn coop_mesh_status(&self) -> Option<String> { None }
+    fn coop_mesh_export(&self) -> Option<String> { None }
+    fn coop_mesh_import(&mut self, _peer:u32, _data:&str) -> bool {false}
+    fn coop_drawer_payment_point(&self) -> Option<String> {None}
+    fn coop_br_point(&mut self, _cfg:&str) -> bool {false}
+    fn coop_mesh_drawer_key(&self)->Option<String> {None}
+    fn coop_mesh_seat_origin(&self) -> Option<String> { None }
+    fn coop_seat_origin(&self) -> Option<String> { None }
+    fn coop_seat_status(&self) -> Option<String> { None }
+    fn coop_seat_action(&mut self, _action: &str) -> bool { false }
     /// Tickets sold this session and the money taken.
     fn bus_sales(&self) -> Option<(u32, f64)> {
         None

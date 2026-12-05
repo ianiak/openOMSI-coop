@@ -180,6 +180,166 @@ pub(crate) fn tickets(app: &App) -> (Vec<op::Ticket>, Option<(String, f32)>) {
     (list, request)
 }
 
+// Cooperativo: expose the same transaction the native desk uses, not a script guess.
+fn coop_pax(h: &PeopleSim) -> Option<(u32, &Pax)> {
+    let id = h.desk_busy?;
+    let person = h.people.iter().find(|p| p.id == id && p.inside(BusId::Player))?;
+    match &person.state {
+        State::Pax(p) => Some((id, p)),
+        _ => None,
+    }
+}
+
+pub(crate) fn coop_cashdesk(app: &App) -> Option<op::api::Value> {
+    use op::api::Value;
+    veh(app)?;
+    let h = app.session.humans.as_ref()?;
+    let pax = coop_pax(h);
+    if h.coop_br_fare.is_some() || h.coop_br_sale.is_some() {
+        use omsi_sim::people::coop_br::DENOMINATIONS;
+        let sale = h.coop_br_sale.as_ref();
+        // Normal sale pending from before BR activation is not expected (enable checks desk).
+        let amount = |v: Option<u32>| v.map(|v| Value::from(v as f32 / 100.0)).unwrap_or(Value::Nil);
+        let denominations = DENOMINATIONS.iter().enumerate().map(|(i, v)| Value::Map(vec![
+            ("index".into(), i.into()), ("value".into(), (*v as f32 / 100.0).into()),
+        ])).collect();
+        return Some(Value::Map(vec![
+            ("busy".into(), h.desk_busy.is_some().into()),
+            ("passenger".into(), h.desk_busy.map(Value::from).unwrap_or(Value::Nil)),
+            ("phase".into(), pax.map(|(_, p)| Value::from(p.sub as u32)).unwrap_or(Value::Nil)),
+            ("ticket_index".into(), Value::Nil),
+            ("name".into(), if sale.is_some() { Value::from("Tarifa brasileira") } else { Value::Nil }),
+            ("price".into(), amount(sale.map(|s| s.fare))),
+            ("received".into(), amount(sale.and_then(|s| s.received))),
+            ("change_required".into(), amount(sale.and_then(|s| s.due()))),
+            ("change_given".into(), amount(Some(sale.map_or(0, |s| s.given)))),
+            ("currency".into(), Value::from("BRL")),
+            ("denominations".into(), Value::List(denominations)),
+            ("payment_on_desk".into(), false.into()),
+        ]));
+    }
+    let currency = h.money.as_ref().and_then(|m| m.currency.as_ref());
+    let denominations = currency.map(|c| {
+        c.coins.iter().chain(c.bills.iter()).enumerate()
+            .filter(|(_, (_, v))| v.is_finite() && *v > 0.0)
+            .map(|(i, (_, v))| Value::Map(vec![
+                ("index".into(), i.into()), ("value".into(), (*v).into()),
+            ])).collect::<Vec<_>>()
+    }).unwrap_or_default();
+    // `paid` is cleared on ticket delivery, but the passenger's own paid field
+    // lives until the transaction ends. Never report it before phase 5.
+    let received = pax.filter(|(_, p)| (5..=8).contains(&p.sub)).map(|(_, p)| p.paid);
+    let due = received.zip(pax).map(|(paid, (_, p))| (paid - p.price).max(0.0));
+    let request = h.request.as_ref();
+    let on_desk = h.money.as_ref().is_some_and(|m| m.placed.iter().any(|p| !p.3));
+    let given = h.money.as_ref().map_or(0.0, |m| m.change_value());
+    Some(Value::Map(vec![
+        ("busy".into(), h.desk_busy.is_some().into()),
+        ("passenger".into(), h.desk_busy.map(Value::from).unwrap_or(Value::Nil)),
+        ("phase".into(), pax.map(|(_, p)| Value::from(p.sub as u32)).unwrap_or(Value::Nil)),
+        ("ticket_index".into(), pax.map(|(_, p)| Value::from(p.ticket_id as u32)).unwrap_or(Value::Nil)),
+        ("name".into(), request.map(|(n, _)| Value::from(n.trim())).unwrap_or(Value::Nil)),
+        ("price".into(), request.map(|(_, v)| Value::from(*v)).unwrap_or(Value::Nil)),
+        ("received".into(), received.map(Value::from).unwrap_or(Value::Nil)),
+        ("change_required".into(), due.map(Value::from).unwrap_or(Value::Nil)),
+        ("change_given".into(), given.into()),
+        ("currency".into(), currency.map(|c| Value::from(c.name.as_str())).unwrap_or(Value::Nil)),
+        ("denominations".into(), Value::List(denominations)),
+        ("payment_on_desk".into(), on_desk.into()),
+    ]))
+}
+
+pub(crate) fn coop_peer_inside(app: &App, peer: u32) -> bool {
+    app.net.lan.as_ref().is_some_and(|l| omsi_lan::passenger::aboard_inside(l, peer, veh(app)))
+}
+
+pub(crate) fn coop_authorize(app: &mut App, peer: u32, enabled: bool) -> bool {
+    if enabled && (app.session.on_foot.is_some() || !coop_peer_inside(app, peer) || app.net.crew.conductor().is_some_and(|id| id != peer)) {
+        return false;
+    }
+    if !enabled && app.net.crew.conductor() != Some(peer) { return false; }
+    let Some(lan) = app.net.lan.as_mut() else {
+        if !enabled { app.net.crew.clear(); return true; }
+        return false;
+    };
+    if !app.net.crew.assign(lan.my_id, enabled.then_some(peer)) { return false; }
+    let line = omsi_lan::crew::announce(app.net.crew.conductor());
+    let ids: Vec<u32> = lan.peers().map(|p| p.pose.id).collect();
+    for id in ids { lan.command(id, &line); }
+    true
+}
+
+pub(crate) fn coop_payment_session(app: &mut App, enabled: bool) -> bool {
+    if enabled {
+        let Some(lan) = app.net.lan.as_ref() else { return false; };
+        let owner = app.session.on_foot.is_none() && app.net.crew.conductor()
+            .is_some_and(|peer| coop_peer_inside(app, peer));
+        let passenger = app.session.on_foot.is_some() && app.net.inside_remote
+            .is_some_and(|id| app.net.conductors.get(&id) == Some(&lan.my_id));
+        if !(owner || passenger) { return false; }
+    }
+    let Some(h) = app.session.humans.as_mut() else { return false; };
+    h.coop_payment_active = enabled;
+    true
+}
+
+pub(crate) fn coop_br_fare(app: &mut App, fare: u32) -> bool {
+    if fare != 0 && (app.settings.sim_thread || app.session.on_foot.is_some() || app.net.crew.conductor().is_none() || veh(app).is_none()) { return false; }
+    let Some(h) = app.session.humans.as_mut() else { return false; };
+    if fare != 0 && h.coop_br_point.is_none() && !h.player_cabin.as_ref().is_some_and(|c| c.sale.and_then(|s| s.0).is_some()) { return false; }
+    if !h.set_coop_br_fare((fare != 0).then_some(fare)) { return false; }
+    h.coop_br_physical = false;
+    true
+}
+pub(crate) fn coop_br_physical_fare(app: &mut App, fare: u32) -> bool {
+    if fare == 0 { return coop_br_fare(app, 0); }
+    // Physical desk still requires the original sale point; never reuse virtual coordinates.
+    if !app.session.humans.as_ref().is_some_and(|h| h.coop_br_point.is_none() && h.player_cabin.as_ref().is_some_and(|c|c.sale.and_then(|s|s.0).is_some())) {return false;}
+    // Reuse exactly the same authorization, cabin and transaction checks.
+    if !coop_br_fare(app, fare) { return false; }
+    if let Some(h) = app.session.humans.as_mut() { h.coop_br_physical = true; true } else { false }
+}
+pub(crate) fn coop_br_point(app:&mut App, cfg:&str)->bool {
+    if app.settings.sim_thread || app.session.on_foot.is_some() || app.net.crew.conductor().is_none() || cfg.len()>80 || veh(app).is_none() {return false;}
+    let Ok(v)=cfg.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>,_>>() else {return false;};
+    if v.len()!=3 {return false;}
+    app.session.humans.as_mut().is_some_and(|h|h.set_coop_br_point(glam::Vec3::new(v[0],v[1],v[2])))
+}
+pub(crate) fn coop_br_release(app: &mut App, passenger: u32) -> bool {
+    if app.settings.sim_thread || app.net.crew.conductor().is_none() || app.session.on_foot.is_some() { return false; }
+    let Some(h) = app.session.humans.as_mut() else { return false; };
+    h.coop_br_release(passenger)
+}
+pub(crate) fn coop_coin(app: &mut App, passenger: u32, index: usize) -> bool {
+    if let Some(h) = app.session.humans.as_mut() {
+        if h.coop_br_fare.is_some() || h.coop_br_sale.is_some() { return h.coop_br_coin(passenger, index); }
+    }
+    let Some(h) = app.session.humans.as_ref() else { return false; };
+    let Some((id, pax)) = coop_pax(h) else { return false; };
+    if id != passenger || !matches!(pax.sub, 5 | 7) { return false; }
+    let Some(m) = h.money.as_ref() else { return false; };
+    let Some(currency) = m.currency.as_ref() else { return false; };
+    let Some((_, value)) = currency.coins.iter().chain(currency.bills.iter()).nth(index) else { return false; };
+    let Some(player) = app.player.as_mut() else { return false; };
+    let queue = &mut player.vehicle.host.change_coins;
+    let owed = pax.paid - pax.price;
+    if !value.is_finite() || *value <= 0.0 || !owed.is_finite() || queue.len() >= 40
+        || ((m.change_value() + m.value_of(queue) + *value) as f64 * 100.0).round() > (owed as f64 * 100.0).round() { return false; }
+    queue.push(index);
+    true
+}
+
+pub(crate) fn coop_clear_change(app: &mut App, passenger: u32) -> bool {
+    let Some(h) = app.session.humans.as_mut() else { return false; };
+    if h.coop_br_fare.is_some() || h.coop_br_sale.is_some() { return h.coop_br_clear(passenger); }
+    if !coop_pax(h).is_some_and(|(id, p)| id == passenger && matches!(p.sub, 5 | 7)) { return false; }
+    let Some(m) = h.money.as_mut() else { return false; };
+    let Some(player) = app.player.as_mut() else { return false; };
+    player.vehicle.host.change_coins.clear();
+    m.clear(true);
+    true
+}
+
 pub(crate) fn wheels(app: &App) -> Vec<op::Wheel> {
     let Some(v) = veh(app) else { return Vec::new() };
     v.physics

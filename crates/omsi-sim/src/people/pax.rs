@@ -150,6 +150,9 @@ pub struct Pax {
     /// the change was wrong (+0x628), the cash desk was free (+0x629), the ticket sale
     /// step (+0x6c6).
     pub ticket: u8,
+    /// A cooperative electronic validation selected for this boarding only.
+    /// Some(0) means a map-native prepaid ticket with no BRL value assigned.
+    pub coop_card_fare: Option<u32>,
     pub ticket_id: u8,
     pub price: f32,
     pub paid: f32,
@@ -246,6 +249,7 @@ impl Pax {
             stop_request_at: None,
             seat: None,
             ticket: TICKET_NONE,
+            coop_card_fare: None,
             ticket_id: 0,
             price: 0.0,
             paid: 0.0,

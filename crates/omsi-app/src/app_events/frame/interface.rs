@@ -122,7 +122,10 @@ impl App {
         // know internal, mostly German names)
         let names = describe::names(&self.args.root, &self.settings.language);
         // next to the cursor (`ui`), when the setting asks for it
-        let tooltip = self.menus.hover.as_ref().map(|h| names.control(h));
+        let tooltip = crate::coop_drawer::hover_label(self)
+            .map(str::to_owned)
+            .or_else(|| crate::coop_switch::hover_label(self))
+            .or_else(|| self.menus.hover.as_ref().map(|h| names.control(h)));
         // the editors' keys while one is on: help to look up, not news - they stay in the
         // corner as long as the editor does
         let mut lines: Vec<String> = mirror_help;
@@ -440,6 +443,11 @@ impl App {
         self.refresh_perf_overlay();
         // (the pause menu is the launcher toolkit's, `frame_shell`, unless a headset shows it)
         let shell_menu = self.shell_takes_mouse();
+        // Monetary hover labels are mandatory for the authorized conductor, even if
+        // ordinary tooltips are off or a plugin has keyboard/mouse focus. Both hit tests
+        // already exclude the interactive panels under the mouse.
+        let money_tooltip = crate::coop_drawer::hover_label(self).map(str::to_owned)
+            .or_else(|| crate::coop_switch::hover_label(self));
         let (Some(r), Some(scene)) = (self.renderer.as_ref(), self.scene.as_mut()) else { return };
         if let (Some(ui), Some(s)) = (self.ui.as_mut(), self.gfx.surface.as_ref()) {
             let scale = self.window.as_ref().map(|w| w.scale_factor() as f32).unwrap_or(1.0);
@@ -499,7 +507,7 @@ impl App {
             let (cx, cy) = self.input.cursor;
             let map_open = self.menus.navigator.as_ref().is_some_and(|n| n.map_open());
             let covered = self.menus.game_menu.is_some()
-                || plugin_focus
+                || (plugin_focus && money_tooltip.is_none())
                 || self.xr.vr_nav_edit.is_some()
                 || self.menus.chooser.is_some()
                 || ui.chat.hovered
@@ -562,7 +570,7 @@ impl App {
                 },
                 // (with the fingers: only while one holds a switch - the cursor stays where the
                 // last finger was, and a switch there kept its name up in a corner)
-                tooltip: tooltip.filter(|_| self.settings.tooltips && !self.input.dragging && !covered && self.menus.game_menu.is_none() && (!self.input.touch.enabled || self.input.touch.on_switch())),
+                tooltip: money_tooltip.clone().or_else(|| tooltip.filter(|_| self.settings.tooltips)).filter(|_| !self.input.dragging && !covered && !shell_menu && self.menus.game_menu.is_none() && (!self.input.touch.enabled || self.input.touch.on_switch())),
                 tooltip_above: self.input.touch.enabled,
                 // (the editors' keys; not over the city map, whose header they covered
                 // once they stood on the timetable's line)

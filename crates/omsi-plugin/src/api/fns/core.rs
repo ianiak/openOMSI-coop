@@ -826,6 +826,26 @@ pub static FNS: &[ApiFn] = &[
         }
     ),
     def!(
+        "ui.coop_panel",
+        "ui",
+        [p("id", "string"), p("model", "table")],
+        "true, or false and the reason",
+        "Builds a native Cooperativo panel from its model; session actions remain owner-scoped.",
+        NEW,
+        Ui,
+        true,
+        |c, a| {
+            let r = (|| {
+                let id = ui_id(a.get(0))?;
+                let s = c.state();
+                let panel = ui::coop::build(a.get(1), s.folder.as_deref())?;
+                let owner = s.owner;
+                s.ui().set(owner, &id, panel)
+            })();
+            ok_or_reason(r)
+        }
+    ),
+    def!(
         "ui.remove",
         "ui",
         [p("id", "string")],

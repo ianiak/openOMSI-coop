@@ -138,6 +138,14 @@ impl PeopleSim {
                     .seat
                     .and_then(|k| bn.cabin.seats.get(k))
                     .and_then(|s| bn.cabin.omsi_nearest(s.pos, &all, false, true, None, None));
+                let custom=if detailed && self.coop_br_fare.is_some() {self.coop_br_point} else {None};
+                let entry=self.pax(i).unwrap().door.and_then(|d|bn.cabin.entries.get(d)).and_then(|d|d.point);
+                // Draw once, only on the authoritative player's bus and only for a new buyer.
+                // The native map's existing pass/stamp passengers are left unchanged.
+                let card = detailed && self.coop_payment_active
+                    && self.pax(i).is_some_and(|p| p.ticket == TICKET_BUY)
+                    && self.rand_f() < super::coop_br::ELECTRONIC_CHANCE;
+                let br_fare = self.coop_br_fare;
                 let p = self.pax_mut(i).unwrap();
                 p.pax_state = 1.0;
                 p.km_start = km;
@@ -148,7 +156,7 @@ impl PeopleSim {
                 p.pos = local.as_dvec3();
                 p.inside = Some(bn.id);
                 p.target_bus = true;
-                p.pt = bn.cabin.omsi_nearest(local, &all, false, false, None, None);
+                p.pt = if custom.is_some() {entry.or_else(||bn.cabin.omsi_nearest(local,&all,false,false,None,None))} else {bn.cabin.omsi_nearest(local,&all,false,false,None,None)};
                 p.st = 5;
                 if debug_pax() && !detailed {
                     log::info!(
@@ -169,17 +177,31 @@ impl PeopleSim {
                     // (the tickets are the player's affair: the others of the town have theirs)
                     p.ticket = TICKET_NONE;
                 }
+                p.coop_card_fare = None;
+                let card_stamper = if card {
+                    super::coop_br::coop_card_stamper(&bn.cabin, p.pt, place_pt)
+                } else { None };
+                if let Some(stamper) = card_stamper {
+                    p.ticket = TICKET_STAMP;
+                    p.ticket_id = 0;
+                    p.price = 0.0;
+                    p.stamper = Some(stamper);
+                    p.coop_card_fare = Some(br_fare.unwrap_or(0));
+                } else if card && br_fare.is_some() {
+                    // No reachable validator: in BR mode validate at the already configured
+                    // payment point, using a real boarding NPC and no cash interaction.
+                    p.coop_card_fare = br_fare;
+                }
                 let ticket = p.ticket;
                 match ticket {
                     TICKET_STAMP => {
-                        p.stamper = bn.cabin.nearest_stamper(local);
+                        p.stamper = card_stamper.or_else(|| bn.cabin.nearest_stamper(local));
                         p.pt_target = p.stamper.and_then(|k| bn.cabin.stampers[k].0);
                     }
                     TICKET_BUY => {
-                        p.pt_target = bn.cabin.in_group(
-                            vec![bn.cabin.sale.and_then(|s| s.0)],
-                            bn.cabin.group_at(p.pt),
-                        )[0]
+                        p.pt_target = if let Some((node,_))=custom {
+                            p.pt.filter(|&from|from==node || bn.cabin.route_next(from,node).is_some()).map(|_|node)
+                        } else {bn.cabin.in_group(vec![bn.cabin.sale.and_then(|s| s.0)],bn.cabin.group_at(p.pt))[0]}
                     }
                     _ => self.route_to_place(i, bn),
                 }
@@ -187,6 +209,7 @@ impl PeopleSim {
                 if p.pt_target.is_none() {
                     // (no path point at the device: straight on to the place)
                     p.ticket = TICKET_NONE;
+                    p.coop_card_fare = None;
                     self.route_to_place(i, bn);
                 }
             }
@@ -379,7 +402,8 @@ impl PeopleSim {
         let open: Vec<bool> = (0..list.len())
             .map(|k| bn.entry_open.get(k).copied().unwrap_or(false))
             .collect();
-        let is_buying = p.ticket == TICKET_BUY;
+        // The virtual desk can be reached from rear doors marked {noticketsale}.
+        let is_buying = p.ticket == TICKET_BUY && !(is_player && self.coop_br_fare.is_some() && self.coop_br_point.is_some());
         // A buyer skips the `{noticketsale}` doors only as `omsi_nearest` does (sub_625b98
         // asks sub_72506c to avoid them for a passenger in state 3): with every door that sells shut and no
         // button, Omsi.exe searches again without it and the buyer walks to an open door
@@ -836,6 +860,7 @@ impl PeopleSim {
                 pp.sub = 0;
                 pp.ticket = TICKET_NONE;
             } else {
+                let custom=if self.coop_br_fare.is_some() {self.coop_br_point} else {None};
                 let pp = self.pax_mut(i).unwrap();
                 pp.st = 9;
                 pp.smooth = true;
@@ -850,8 +875,8 @@ impl PeopleSim {
                     pp.sub = 1;
                 } else {
                     pp.sub = 3;
-                    if let Some(m) = bn.cabin.money_point {
-                        pp.target = m.as_dvec3();
+                    if let Some(m) = custom.map(|(_,p)|p).or(bn.cabin.money_point) {
+                        pp.target = custom.and_then(|(k,_)|bn.cabin.graph.points.get(k).copied()).unwrap_or(m).as_dvec3();
                         pp.target_bus = true;
                         pp.reach_at = m;
                     }
@@ -863,6 +888,7 @@ impl PeopleSim {
             if p.sub == 1 && p.timer < 0.5 {
                 // the validator stamps
                 self.stamped.push((bn.id, p.stamper));
+                self.record_coop_card(i);
                 let pp = self.pax_mut(i).unwrap();
                 pp.sub = 2;
                 pp.reach = false;

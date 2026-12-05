@@ -45,6 +45,7 @@ pub(crate) struct LanView {
     budget: omsi_lan::others::Budget,
     pub(crate) fps: f32,
     pub(crate) others_detail: bool,
+    pub(crate) coop_mesh: crate::coop_mesh::Editor,
 }
 
 impl LanView {
@@ -56,6 +57,8 @@ impl LanView {
         scene: &mut Scene,
         audio: Option<&omsi_audio::AudioEngine>,
     ) {
+        self.coop_mesh.reset();
+        self.coop_mesh.clear_shared();
         self.stop_freetex();
         for (_, remote) in self.remotes.drain() {
             release(renderer, scene, world, audio, remote);
@@ -63,6 +66,19 @@ impl LanView {
         self.prefetching = None;
     }
 
+    pub(crate) fn coop_instances(&self, id: u32, section: usize) -> Option<&[usize]> {
+        let v=self.remotes.get(&id)?;
+        if section==0 {Some(v.render.instances.as_slice())}
+        else {Some(v.trailer_renders.get(section-1)?.instances.as_slice())}
+    }
+    pub(crate) fn sync_coop_mesh(&mut self, owner: Option<(u32, &omsi_sim::VehicleInstance)>, r: &Renderer, scene: &mut Scene) {
+        let bus = owner.and_then(|(id,bus)| self.remotes.get(&id).map(|v| (id,bus,v.render.instances.as_slice(),v.trailer_renders.as_slice())));
+        self.coop_mesh.sync(bus, r, scene);
+    }
+    pub(crate) fn apply_coop_partials(&mut self,owner:Option<(u32,&omsi_sim::VehicleInstance)>,player:Option<&crate::player::Player>,local_box:bool,shared_box:bool,r:&Renderer,scene:&mut Scene){
+        let bus=owner.and_then(|(id,b)|self.remotes.get(&id).map(|v|(id,b,v.render.instances.as_slice(),v.trailer_renders.as_slice())));
+        self.coop_mesh.apply_partials(bus,player,local_box,shared_box,r,scene);
+    }
     /// The figure player `id` is drawn as: the one at their wheel, which their avatar on
     /// foot wears too (`sync_remote_walkers`).
     pub(crate) fn figure_type(&self, id: u32) -> Option<Arc<omsi_sim::human::HumanType>> {
@@ -227,6 +243,12 @@ pub(crate) fn apply_lan(
             &mut v.trailer_renders,
             inside,
         );
+        if inside {
+            view.coop_mesh.apply_hidden(*id, rv.vehicle(), 0, &v.render.instances, r, scene);
+            for (index, render) in v.trailer_renders.iter().enumerate() {
+                view.coop_mesh.apply_hidden(*id, rv.vehicle(), index+1, &render.instances, r, scene);
+            }
+        }
     }
 }
 

@@ -75,6 +75,9 @@ pub(crate) fn game_info(app: &crate::App) -> Vec<(&'static str, InfoValue)> {
             "passengers",
             Num(app.session.humans.as_ref().map(|h| h.riding()).unwrap_or(0) as f64),
         ));
+        if let Some(capacity) = crate::app_events::passenger_capacity(veh) {
+            v.push(("passenger_capacity", Num(capacity as f64)));
+        }
     }
     if let Some(d) = app.session.duty.as_ref() {
         v.push(("line", Text(d.line.trim().to_string())));

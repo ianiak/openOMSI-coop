@@ -38,6 +38,10 @@ pub struct AvatarCmd {
     pub aboard: Option<(BusId, Vec3)>,
 }
 
+/// Reserved 10-bit LAN seat marker. `aboard` carries the hip point, and
+/// `heading` is the cabin-relative yaw for this marker only. Never a cabin/NPC seat.
+pub const COOP_SEAT: usize = 1023;
+
 /// A seat an avatar may take: which, in which bus.
 #[derive(Debug, Clone, Copy)]
 pub struct SeatSpot {
@@ -135,10 +139,10 @@ impl PeopleSim {
         // a seat taken is kept from the passengers; one left is theirs again
         let before = self.avatar_cmds.get(&key).and_then(|c| c.seat);
         if before != cmd.seat {
-            if let Some((b, k)) = before {
+            if let Some((b, k)) = before.filter(|&(_,k)| k != COOP_SEAT) {
                 self.free_seat(b, k);
             }
-            if let Some((b, k)) = cmd.seat {
+            if let Some((b, k)) = cmd.seat.filter(|&(_,k)| k != COOP_SEAT) {
                 if let Some(t) = self.seats.get_mut(&b).and_then(|v| v.get_mut(k)) {
                     *t = true;
                 }
@@ -150,7 +154,7 @@ impl PeopleSim {
     /// Take avatar `key` away.
     pub fn avatar_remove(&mut self, key: u32) {
         if let Some(c) = self.avatar_cmds.remove(&key) {
-            if let Some((b, k)) = c.seat {
+            if let Some((b, k)) = c.seat.filter(|&(_,k)| k != COOP_SEAT) {
                 self.free_seat(b, k);
             }
         }
@@ -175,7 +179,15 @@ impl PeopleSim {
         let p = self.people.iter().find(|p| p.id == *id)?;
         let rig = &p.ty.rig;
         let eye_h = (rig.head_top - 0.11 * rig.scale) as f64;
-        let eye = match (p.place, self.avatar_cmds.get(&key).and_then(|c| c.seat)) {
+        let cmd = self.avatar_cmds.get(&key)?;
+        let eye = match (p.place, cmd.seat) {
+            (Place::Bus(b, _), Some((_, COOP_SEAT))) => {
+                let (bus, hip) = cmd.aboard?;
+                if bus != b { return None; }
+                let bn = self.last_buses.iter().find(|x| x.id == b)?;
+                let r = (cmd.heading as f32).to_radians();
+                bn.world(hip + Vec3::new(-r.sin()*0.05, -r.cos()*0.05, (eye_h - rig.hip[0].z as f64) as f32 + 0.04))
+            }
             (Place::Bus(b, _), Some((_, k))) => {
                 let bn = self.last_buses.iter().find(|x| x.id == b)?;
                 let s = bn.cabin.seats.get(k)?;
@@ -391,6 +403,25 @@ impl PeopleSim {
             .map(|x| x.0)
     }
 
+    /// Convert a rigid model point of a specified section into the unfolded cabin frame.
+    /// Using the known section avoids ambiguity in a sharply articulated bus.
+    pub fn coop_world_to_cabin(&self,bus:BusId,world:DVec3)->Option<Vec3> {
+        Some(self.last_buses.iter().find(|b|b.id==bus)?.to_local(world))
+    }
+
+    pub fn coop_section_to_cabin(&self, bus: BusId, section: usize, local: Vec3) -> Option<Vec3> {
+        let bn=self.last_buses.iter().find(|b| b.id==bus)?;
+        let part=bn.cabin.parts.get(section)?;
+        Some(super::cabin::turn_point(local,part.turned)+part.offset)
+    }
+
+    /// Nearest walkable path point to a custom seat (for getting up).
+    pub fn coop_seat_stand(&self, bus: BusId, hip: Vec3) -> Option<Vec3> {
+        let bn = self.last_buses.iter().find(|b| b.id == bus)?;
+        let d = |p: &Vec3| (p.truncate()-hip.truncate()).length() + (p.z-(hip.z-0.45)).abs()*3.0;
+        bn.cabin.graph.points.iter().copied().filter(|p| d(p)<3.0).min_by(|a,b| d(a).total_cmp(&d(b)))
+    }
+
     /// Where seat `seat` of bus `bus` has its floor (cabin frame).
     pub fn seat_floor(&self, bus: BusId, seat: usize) -> Option<Vec3> {
         self.last_buses.iter().find(|b| b.id == bus)?.cabin.seats.get(seat).map(|s| s.floor)
@@ -449,7 +480,12 @@ impl PeopleSim {
         let dt_ms = dt * 1000.0;
         let seated = cmd.seat.and_then(|(b, k)| {
             let bn = bus_ix.get(&b).map(|x| &buses[*x])?;
-            let s = bn.cabin.seats.get(k)?.clone();
+            let s = if k == COOP_SEAT {
+                let (aboard, hip) = cmd.aboard?;
+                if aboard != b || !hip.is_finite() || !cmd.heading.is_finite() { return None; }
+                super::cabin::Seat { pos: hip, floor: hip-Vec3::Z*0.45, rot: cmd.heading as f32,
+                    seated: true, height: 0.45, omsi_seat: 0, switch_var: None, taken_var: None, group: 0 }
+            } else { bn.cabin.seats.get(k)?.clone() };
             Some((b, s, bn))
         });
         let seatheight = self.people[i].ty.def.seat_height;

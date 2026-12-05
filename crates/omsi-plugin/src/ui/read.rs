@@ -35,6 +35,7 @@ pub fn parse_panel(t: &Value, folder: Option<&Path>) -> Result<Panel, String> {
         padding: r.number("padding", 12.0, 0.0, 64.0)?,
         gap: r.number("gap", 6.0, 0.0, 64.0)?,
         background: r.color("background")?,
+        background_gradient: r.color("background_top")?.zip(r.color("background_bottom")?),
         radius: r.number("radius", 12.0, 0.0, 64.0)?,
         accent: r.color("accent")?,
         visible: r.boolean("visible", true)?,

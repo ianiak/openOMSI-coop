@@ -70,7 +70,13 @@ impl crate::App {
         if ui.typing().is_some() && !on_field(&press, &ui) {
             ui.stop_typing(false);
         }
-        let Some(pr) = press else { return };
+        let Some(pr) = press else {
+            // The authorized remote conductor can click the virtual drawer outside
+            // the UI while its panels keep focus. Never forward to ordinary bus controls.
+            drop(ui);
+            if !grab { crate::coop_drawer::mouse(self); }
+            return;
+        };
         if grab
             && pr
                 .element
@@ -79,6 +85,9 @@ impl crate::App {
         {
             return;
         }
+        let coop_drag = matches!(pr.panel.as_str(), "coop_panel" | "coop_info_panel" | "coop_roleta")
+            && ui.panels().iter().any(|e| e.owner == pr.owner && e.id == pr.panel
+                && e.panel.draggable);
         match (pr.kind, pr.element.as_deref()) {
             (HitKind::Slider, Some(el)) => {
                 ui.set_control(pr.owner, &pr.panel, el, pr.fraction);
@@ -90,7 +99,7 @@ impl crate::App {
                 });
             }
             (HitKind::Tabs, Some(el)) => ui.set_control(pr.owner, &pr.panel, el, pr.fraction),
-            _ if pr.drag && !grab => {
+            _ if pr.drag && (!grab || coop_drag) => {
                 self.integrations.plugin_panels.drag = Some(Drag::Panel {
                     owner: pr.owner,
                     panel: pr.panel.clone(),
@@ -143,7 +152,13 @@ impl crate::app::Integrations {
             return false;
         };
         let mut ui = p.ui.borrow_mut();
-        if !ui.focused() {
+        let coop_grab_drag = self.plugin_panels.grabbed && match &drag {
+            Drag::Panel { owner, panel, .. } => matches!(panel.as_str(), "coop_panel" | "coop_info_panel" | "coop_roleta")
+                && ui.panels().iter().any(|e| e.owner == *owner && e.id.as_str() == panel.as_str()
+                    && e.panel.visible && e.panel.draggable),
+            _ => false,
+        };
+        if !ui.focused() && !coop_grab_drag {
             self.plugin_panels.drag = None;
             return false;
         }

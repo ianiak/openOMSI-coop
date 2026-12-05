@@ -161,3 +161,173 @@ fn with_a_ticket_the_sale_still_waits_for_it() {
     assert_eq!(h.tickets_sold, 1);
     assert_eq!(h.take_sales().len(), 1, "take_sales records sold ticket");
 }
+
+#[test]
+fn cooperative_br_fare_requires_explicit_exact_release() {
+    let (mut h, bus) = at_the_desk("coop-br", false);
+    assert!(!h.set_coop_br_fare(Some(555)));
+    assert!(h.set_coop_br_fare(Some(560)));
+    h.exact_fare = true;
+    step(&mut h, &bus);
+    assert_eq!(h.pax(0).unwrap().sub, 4);
+    let id = h.people[0].id;
+    // A line change during the payment cannot change its quoted fare.
+    assert!(h.set_coop_br_fare(Some(880)));
+    h.pax_mut(0).unwrap().timer = 0.0;
+    step(&mut h, &bus);
+    assert_eq!(h.coop_br_sale.as_ref().unwrap().received, Some(560));
+    // Even native give_ticket=true must not bypass the cooperative gate.
+    step(&mut h, &bus);
+    assert_eq!(h.pax(0).unwrap().sub, 5);
+    assert!(!h.coop_br_coin(id, 0)); // no change is owed
+    assert!(!h.coop_br_release(id.wrapping_add(1)));
+    assert!(h.coop_br_release(id));
+    assert!(!h.coop_br_release(id));
+    step(&mut h, &bus);
+    assert_eq!(h.pax(0).unwrap().sub, 8);
+    assert_eq!(h.fares_no_ticket, 1);
+    assert!((h.ticket_cash - 5.6).abs() < 0.001);
+    h.pax_mut(0).unwrap().timer = 0.0;
+    step(&mut h, &bus);
+    assert!(h.coop_br_sale.is_none());
+    assert_eq!(h.boarded, 1);
+}
+#[test]
+fn cooperative_br_change_and_revocation() {
+    let (mut h, bus) = at_the_desk("coop-br-change", false);
+    assert!(h.set_coop_br_fare(Some(560)));
+    step(&mut h, &bus);
+    h.pax_mut(0).unwrap().timer = 0.0;
+    step(&mut h, &bus);
+    let id = h.people[0].id;
+    // Controlled test fixture: 10 paid, 4.40 due.
+    h.coop_br_sale.as_mut().unwrap().received = Some(1000);
+    assert!(!h.coop_br_release(id));
+    assert!(!h.coop_br_coin(id, 6));
+    for idx in [5, 5, 1, 1, 1, 1] { assert!(h.coop_br_coin(id, idx)); }
+    assert_eq!(h.coop_br_sale.as_ref().unwrap().given, 440);
+    assert!(h.coop_br_clear(id));
+    assert!(!h.coop_br_release(id));
+    assert!(h.set_coop_br_fare(None));
+    assert!(h.coop_br_sale.is_none());
+    assert!(h.desk_busy.is_none());
+    assert_eq!(h.pax(0).unwrap().sub, 3);
+    assert_eq!(h.fares_no_ticket, 0);
+}
+
+
+#[test]
+fn cooperative_virtual_point_accepts_rear_entry_without_native_desk() {
+    let (mut h, mut bus)=at_the_desk("coop-virtual-rear",false);
+    let c=Arc::get_mut(&mut bus.cabin).unwrap();
+    let mut rear=c.entries[0].clone();
+    rear.point=Some(3);rear.inside=c.graph.points[3];rear.sells=false;
+    c.entries.push(rear);c.sale=None;c.money_point=None;
+    let counter=Vec3::new(0.0,-3.0,1.5);
+    assert_eq!(super::coop_br::virtual_desk_node(c,counter),Some(2));
+    assert!(super::coop_br::virtual_desk_node(c,Vec3::new(30.0,30.0,1.5)).is_none());
+    let rear_routes=std::mem::take(&mut c.routes[3]);
+    assert!(super::coop_br::virtual_desk_node(c,counter).is_none());
+    c.routes[3]=rear_routes;
+    h.player_cabin=Some(bus.cabin.clone());
+    assert!(h.set_coop_br_point(counter));
+    assert!(h.set_coop_br_fare(Some(560)));
+    assert_eq!(h.decide_pax_ticket(0,&bus),(TICKET_BUY,1));
+    h.exact_fare=true;
+    step(&mut h,&bus);h.pax_mut(0).unwrap().timer=0.0;step(&mut h,&bus);
+    let id=h.people[0].id;
+    assert_eq!(h.coop_br_sale.as_ref().unwrap().received,Some(560));
+    assert!(h.coop_br_release(id));step(&mut h,&bus);
+    assert_eq!(h.fares_no_ticket,1);
+}
+
+
+#[test]
+fn coop_payment_override_does_not_change_saved_preferences() {
+    let (mut h, _) = at_the_desk("coop-policy", true);
+    for boarding in ["walk", "auto", "pay"] {
+        for exact in [false, true] {
+            for no_ticket in [false, true] {
+                h.boarding = boarding.into();
+                h.exact_fare = exact;
+                h.no_ticket = no_ticket;
+                h.coop_payment_active = true;
+                assert_eq!(h.effective_boarding(), "pay");
+                assert!(!h.effective_exact_fare());
+                assert!(!h.effective_no_ticket());
+                assert_eq!(h.boarding, boarding);
+                assert_eq!(h.exact_fare, exact);
+                assert_eq!(h.no_ticket, no_ticket);
+                h.coop_payment_active = false;
+                assert_eq!(h.effective_boarding(), boarding);
+                assert_eq!(h.effective_exact_fare(), exact);
+                assert_eq!(h.effective_no_ticket(), no_ticket);
+            }
+        }
+    }
+}
+
+#[test]
+fn coop_card_virtual_does_not_create_cash_or_wait_for_release() {
+    let (mut h, bus) = at_the_desk("coop-card", false);
+    assert!(h.set_coop_br_fare(Some(560)));
+    h.coop_payment_active = true;
+    h.pax_mut(0).unwrap().coop_card_fare = Some(560);
+    assert!(!step(&mut h, &bus));
+    assert_eq!(h.coop_card_count, 1);
+    assert_eq!(h.coop_card_cents, 560);
+    assert!(h.desk_busy.is_none());
+    assert!(h.coop_br_sale.is_none());
+    assert!(h.paid.is_none());
+    assert_eq!(h.ticket_cash, 0.0);
+    assert_eq!(h.tickets_sold, 0);
+    assert_eq!(h.pax(0).unwrap().ticket, TICKET_NONE);
+    h.record_coop_card(0);
+    assert_eq!(h.coop_card_count, 1);
+}
+
+#[test]
+fn coop_card_does_not_interrupt_another_customers_cash_sale() {
+    let (mut h, bus) = at_the_desk("coop-card-busy", false);
+    assert!(h.set_coop_br_fare(Some(560)));
+    h.coop_payment_active = true;
+    h.pax_mut(0).unwrap().coop_card_fare = Some(560);
+    h.desk_busy = Some(h.people[0].id.wrapping_add(1));
+    step(&mut h, &bus);
+    assert_eq!(h.coop_card_count, 0);
+    assert_eq!(h.pax(0).unwrap().coop_card_fare, Some(560));
+    h.desk_busy = None;
+    step(&mut h, &bus);
+    assert_eq!(h.coop_card_count, 1);
+}
+
+#[test]
+fn coop_card_selects_only_reachable_validator() {
+    let (_, mut bus) = at_the_desk("coop-card-route", false);
+    let c = Arc::get_mut(&mut bus.cabin).unwrap();
+    c.stampers = vec![(Some(2), c.graph.points[2])];
+    assert_eq!(super::coop_br::coop_card_stamper(c, Some(0), Some(3)), Some(0));
+    c.routes[0].clear();
+    assert_eq!(super::coop_br::coop_card_stamper(c, Some(0), Some(3)), None);
+    assert_eq!(super::coop_br::coop_card_stamper(c, None, Some(3)), None);
+}
+
+#[test]
+fn coop_payment_policy_keeps_native_cash_customer_waiting_for_ticket() {
+    let (mut h, bus) = at_the_desk("coop-native-manual", true);
+    h.boarding = "auto".into();
+    h.exact_fare = true;
+    h.give_ticket = false;
+    h.coop_payment_active = true;
+    step(&mut h, &bus);
+    h.pax_mut(0).unwrap().timer = 0.0;
+    step(&mut h, &bus);
+    assert_eq!(h.pax(0).unwrap().sub, 5);
+    step(&mut h, &bus);
+    assert_eq!(h.pax(0).unwrap().sub, 5);
+    assert_eq!(h.tickets_sold, 0);
+    h.coop_payment_active = false;
+    assert_eq!(h.effective_boarding(), "auto");
+    assert!(h.effective_exact_fare());
+    assert!(h.effective_no_ticket());
+}

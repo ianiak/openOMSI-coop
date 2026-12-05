@@ -10,6 +10,7 @@ fn walker() -> OnFoot {
         lift: 0.0,
         vz: 0.0,
         seat: None,
+        coop_seat: None,
         inside: None,
         cam: FootCam::First,
         yaw: 0.0,
@@ -214,4 +215,16 @@ fn foot_key_keeps_screenshot_chord_and_rebound_pause() {
     assert!(!app.foot_key(KeyCode::KeyP, true, false, true, true));
     assert!(app.foot_key(KeyCode::KeyP, true, false, false, false));
     assert!(!app.foot_key(KeyCode::F6, true, false, false, false));
+}
+
+#[test]
+fn custom_seat_releases_without_a_loaded_bus() {
+    let mut f=walker();
+    let bus=BusId::Ai(crate::humans::remote_bus_id(9));
+    f.coop_seat=Some(CoopSeat{bus,hip:glam::Vec3::new(0.5,1.5,1.8),rot:90.0});
+    f.seat=Some((bus,COOP_SEAT));
+    assert_eq!(f.ridden_ai(),match bus {BusId::Ai(id)=>Some(id),_=>None});
+    stand_coop(&mut f,None);
+    assert!(f.seat.is_none() && f.inside.is_none());
+    assert_eq!(f.vel,DVec2::ZERO);
 }

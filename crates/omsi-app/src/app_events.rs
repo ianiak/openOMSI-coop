@@ -455,6 +455,13 @@ impl ApplicationHandler for App {
                 button: winit::event::MouseButton::Left,
                 ..
             } => {
+                // Release a remote gesture even if a plugin panel now has focus.
+                if state == ElementState::Pressed {
+                    crate::coop_switch::cancel(self);
+                } else if crate::coop_switch::finish(self) {
+                    self.input.buttons_held.0 = false;
+                    return;
+                }
                 // while the plugins' panels have the mouse its clicks are theirs, none the bus's
                 if self.integrations.plugin_focus() {
                     self.plugin_click(state == ElementState::Pressed);
@@ -1357,7 +1364,7 @@ fn distance_driven(metres: f64) -> String {
 
 /// The passenger places (`[passpos]`) in the player's bus and any coupled sections: nobody
 /// boards once they are all taken (None: no passenger cabin to count).
-fn passenger_capacity(vehicle: &omsi_sim::VehicleInstance) -> Option<usize> {
+pub(crate) fn passenger_capacity(vehicle: &omsi_sim::VehicleInstance) -> Option<usize> {
     let sections =
         std::iter::once(&vehicle.ty).chain(vehicle.trailers.iter().map(|trailer| &trailer.ty));
     let mut capacity = 0;

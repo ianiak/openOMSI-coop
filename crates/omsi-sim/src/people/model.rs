@@ -254,6 +254,19 @@ pub const BOARD_STOPPED_SPEED: f64 = 0.2;
 pub type WallCell = (f64, Vec<(Block, f64, f64)>);
 
 pub struct PeopleSim {
+    /// Runtime-only cooperative policy. The player's configured preferences stay untouched.
+    pub coop_payment_active: bool,
+    /// Electronic validations, separate from cash-desk revenue and printed tickets.
+    pub coop_card_count: u64,
+    pub coop_card_cents: u64,
+    /// Brazilian cooperative virtual fare, in cents; None leaves stock ticketing unchanged.
+    pub coop_br_fare: Option<u32>,
+    /// Allow original cashdesk denomination meshes to feed the BRL ledger.
+    pub coop_br_physical: bool,
+    /// Virtual desk: walkable cabin node and tender position in unfolded coordinates.
+    pub coop_br_point: Option<(usize, Vec3)>,
+    /// One transaction at the native passenger desk. Amounts are integer cents.
+    pub coop_br_sale: Option<super::coop_br::BrSale>,
     pub types: Vec<Arc<HumanType>>,
     pub people: Vec<Person>,
     pub rng: u64,

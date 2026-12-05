@@ -106,7 +106,7 @@ impl PeopleSim {
                 State::Pax(x) if x.task == Task::SittingInBus => Some((x.inside?, x.seat?)),
                 _ => None,
             })
-            .chain(self.avatar_cmds.values().filter_map(|c| c.seat))
+            .chain(self.avatar_cmds.values().filter_map(|c| c.seat.filter(|&(_,k)| k != super::avatar::COOP_SEAT)))
             .collect();
         self.pax_places = buses.iter().map(|bn| (bn.id, places_taken_in(bn, &sitting))).collect();
         // the player's bus reads its requests from `entry_req` / `exit_req`

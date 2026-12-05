@@ -130,7 +130,9 @@ impl App {
             // (in another player's bus nothing is offered: its switches are the driver's)
             _ => (None, false),
         };
-        let (found, hand) = found;
+        let (found, hand) = if let Some(event) = crate::coop_switch::hover(self) {
+            (Some((event, true)), true)
+        } else { found };
         let (found, hand) = if let (Some(found), true) = (found.as_ref(), hand) {
             (Some(found.clone()), true)
         } else if let (Some(w), Some((o, d, spread))) = (self.world.as_ref(), self.cursor_ray_now())
@@ -148,7 +150,8 @@ impl App {
             (found, hand)
         };
         // a ticket block or the change on the tray: they are clicked too (#2399)
-        let hand = hand || (found.is_none() && self.over_desk_money());
+        let hand = hand || (found.is_none() && self.over_desk_money())
+            || crate::coop_drawer::hover(self);
         self.menus.hover_hand = hand;
         match found {
             Some((name, true)) => {

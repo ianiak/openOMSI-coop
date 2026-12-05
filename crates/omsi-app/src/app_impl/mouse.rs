@@ -702,6 +702,7 @@ impl App {
         // in another player's bus: a passenger, whose clicks work nothing of it (they
         // went to the driver's game, which worked its switches for them)
         if self.view == "foot" && self.net.inside_remote.is_some() {
+            if pressed { crate::coop_drawer::mouse(self); }
             return;
         }
         // a page (`[htmltexture]`) on a scenery object: pressed and released like the bus's own

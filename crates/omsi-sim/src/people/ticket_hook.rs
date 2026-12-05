@@ -117,6 +117,7 @@ impl PeopleSim {
     pub fn new_ticket(&mut self, i: usize, kind: u8, id: u8, price: f32, player_bus: bool) {
         let Some(p) = self.pax_mut(i) else { return };
         p.ticket = kind;
+        p.coop_card_fare = None;
         p.ticket_id = id;
         p.price = price;
         p.ticket_hold = None;
@@ -228,7 +229,7 @@ impl PeopleSim {
         let Some(i) = self.people.iter().position(|p| p.id == person) else { return Err("no such person") };
         let pack_len = self.tickets.as_ref().map_or(0, |t| t.tickets.len());
         let (has_sale, has_stamper) = self.player_cabin.as_ref().map_or((false, false), |c| (c.sale.is_some(), !c.stampers.is_empty()));
-        let walk = self.boarding.eq_ignore_ascii_case("walk");
+        let walk = self.effective_boarding().eq_ignore_ascii_case("walk");
         let age = self.people[i].age;
         let Some(p) = self.pax(i) else { return Err("not a passenger") };
         if c.payment.is_some_and(|v| !v.is_finite() || v < 0.0) { return Err("invalid payment") }
@@ -291,6 +292,7 @@ impl PeopleSim {
         if changes_ticket {
             if let Some(k) = c.kind {
                 p.ticket = k;
+                p.coop_card_fare = None;
             }
             if let (Some(t), Some(v)) = (ticket, pack_price) {
                 p.ticket_id = t;

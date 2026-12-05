@@ -29,6 +29,11 @@ use winit::keyboard::KeyCode;
 /// The local player's avatar key (other players' walkers are `REMOTE_KEY + id`).
 pub(crate) const AVATAR_KEY: u32 = 0;
 pub(crate) const REMOTE_KEY: u32 = 1_000_000;
+use omsi_sim::people::avatar::COOP_SEAT;
+
+#[derive(Clone, Copy)]
+pub(crate) struct CoopSeat { bus: BusId, hip: glam::Vec3, rot: f32 }
+
 
 /// Walking and sprinting pace (m/s: a walk is 1.4, a hurried walk 1.8, a jog 3 and a sprint
 /// 4 or more), how quickly the walker gets up to it and how quickly it stops (m/s^2: a
@@ -81,6 +86,7 @@ pub(crate) struct OnFoot {
     pub vz: f64,
     /// Sitting on this seat of this bus.
     pub seat: Option<(BusId, usize)>,
+    pub(crate) coop_seat: Option<CoopSeat>,
     /// Standing or walking inside this bus, at this point of its cabin (bus frame): the
     /// walker goes with the bus, on its floor, and in and out through its open doors.
     pub inside: Option<(BusId, glam::Vec3)>,
@@ -625,6 +631,7 @@ impl App {
             lift: 0.0,
             vz: 0.0,
             seat: None,
+            coop_seat: None,
             inside,
             // (out of the driver's own eyes, as the cab view was)
             cam: FootCam::First,
@@ -840,6 +847,7 @@ impl App {
             lift: 0.0,
             vz: 0.0,
             seat: None,
+            coop_seat: None,
             inside: None,
             cam: FootCam::First,
             yaw: heading as f32,
@@ -948,6 +956,53 @@ impl App {
         WheelCx::of(&mut self.parts()).sit_at_the_wheel();
     }
 
+    /// Current standing point in the cabin; initial hip height is an estimate.
+    pub(crate) fn coop_seat_origin(&self) -> Option<String> {
+        let owner = crate::coop_drawer::active_owner(self)?;
+        let bus = BusId::Ai(crate::humans::remote_bus_id(owner));
+        let f = self.session.on_foot.as_ref()?;
+        if let Some(s) = f.coop_seat.filter(|s| f.seat == Some((s.bus, COOP_SEAT)) && s.bus == bus) {
+            return Some(format!("{:.3},{:.3},{:.3},{:.1}",s.hip.x,s.hip.y,s.hip.z,s.rot));
+        }
+        let (_, l) = f.inside.filter(|(b,_)| *b == bus)?;
+        let (_, hd) = self.session.humans.as_ref()?.cabin_world(bus,l)?;
+        Some(format!("{:.3},{:.3},{:.3},{:.1}",l.x,l.y,l.z+0.45,(f.yaw as f64-hd).rem_euclid(360.0)))
+    }
+    pub(crate) fn coop_seat_status(&self) -> Option<String> {
+        let f=self.session.on_foot.as_ref()?;
+        Some(if f.seat.is_some_and(|(_,k)| k==COOP_SEAT) { "sitting" } else { "standing" }.into())
+    }
+    pub(crate) fn coop_seat_action(&mut self, action: &str) -> bool {
+        if action == "reset" || action == "stand" {
+            let Some(f)=self.session.on_foot.as_mut() else { return action=="reset"; };
+            if f.seat.is_some_and(|(_,k)| k==COOP_SEAT) { stand_coop(f,self.session.humans.as_ref()); }
+            if action=="reset" { f.coop_seat=None; }
+            return true;
+        }
+        let Some(owner)=crate::coop_drawer::active_owner(self) else { return false; };
+        let bus=BusId::Ai(crate::humans::remote_bus_id(owner));
+        let Some(f)=self.session.on_foot.as_mut() else {return false;};
+        let Some(h)=self.session.humans.as_ref() else {return false;};
+        if f.cam!=FootCam::First || f.transit.is_some() || (f.inside.map(|i|i.0)!=Some(bus) && f.seat!=Some((bus,COOP_SEAT))) {return false;}
+        let Some((kind,raw))=action.split_once(',') else {return false;};
+        if !matches!(kind,"configure"|"sit") || raw.len()>128 {return false;}
+        let Ok(v)=raw.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>,_>>() else {return false;};
+        if v.len()!=4 || v.iter().any(|x| !x.is_finite()) || v[..3].iter().any(|x|x.abs()>39.0) || v[3].abs()>360.0 {return false;}
+        let hip=glam::Vec3::new(v[0],v[1],v[2]);
+        let Some(stand)=h.coop_seat_stand(bus,hip) else {return false;};
+        let Some((at,_))=h.cabin_world(bus,stand) else {return false;};
+        let sitting=f.seat==Some((bus,COOP_SEAT));
+        if (kind=="sit" || sitting) && (at-f.pos).length()>3.0 {return false;}
+        let previous=f.coop_seat;
+        f.coop_seat=Some(CoopSeat{bus,hip,rot:v[3]});
+        if kind=="sit" || sitting {
+            if !sitting || previous.is_none_or(|p| (p.rot-v[3]).abs()>0.001) {f.face_seat=true;}
+            f.seat=Some((bus,COOP_SEAT)); f.inside=None; f.vel=DVec2::ZERO;
+            f.lift=0.0; f.vz=0.0; f.kneel=false;
+        }
+        true
+    }
+
     /// G on foot: into a seat by the nearest door (the own bus's front door: the wheel),
     /// or up from the seat and out.
     fn use_seat(&mut self) {
@@ -957,6 +1012,16 @@ impl App {
         let Some(h) = self.session.humans.as_ref() else {
             return;
         };
+        if f.seat.is_some_and(|(_,k)| k==COOP_SEAT) {
+            if let Some(f)=self.session.on_foot.as_mut() { stand_coop(f,self.session.humans.as_ref()); }
+            return;
+        }
+        if let Some(s)=f.coop_seat.filter(|s| f.inside.is_some_and(|(b,_)|b==s.bus)) {
+            if h.cabin_world(s.bus,s.hip).is_some_and(|(p,_)|(p-f.pos).length()<2.5) && crate::coop_drawer::active_owner(self).is_some() {
+                let _=self.coop_seat_action(&format!("sit,{},{},{},{}",s.hip.x,s.hip.y,s.hip.z,s.rot));
+                return;
+            }
+        }
         if let Some((bus, k)) = f.seat {
             // up beside the seat, inside the bus (out of it through a door, as the
             // passengers go)
@@ -1298,7 +1363,9 @@ impl App {
             BusId::Player => my_id,
             BusId::Ai(x) => crate::humans::remote_bus_player(x),
         };
+        let custom = f.coop_seat.filter(|s| f.seat==Some((s.bus,COOP_SEAT)));
         let aboard = match (f.seat, f.inside) {
+            (Some((b,COOP_SEAT)),_) => custom.and_then(|s| owner(b).map(|o|omsi_net::Aboard {owner:o,local:s.hip.to_array(),seat:Some(COOP_SEAT as u16)})),
             (Some((b, k)), _) => owner(b).map(|o| omsi_net::Aboard {
                 owner: o,
                 local: self
@@ -1318,7 +1385,8 @@ impl App {
             _ => None,
         };
         // (the way it goes, which is not where the body faces when it steps sideways)
-        let course = if f.vel.length() > 0.05 {
+        // The existing 16-bit course field carries relative yaw only for the reserved seat.
+        let course = if let Some(s)=custom { s.rot } else if f.vel.length() > 0.05 {
             f.vel.x.atan2(f.vel.y).to_degrees() as f32
         } else {
             f.heading as f32
@@ -1429,6 +1497,16 @@ fn vehicle_boxes(
     boxes
 }
 
+/// Return the custom sitter to a nearby walkable cabin path.
+fn stand_coop(f: &mut OnFoot, h: Option<&Humans>) {
+    if let Some(s)=f.coop_seat {
+        if let Some((l,w,hd))=h.and_then(|h| {let l=h.coop_seat_stand(s.bus,s.hip)?;let (w,hd)=h.cabin_world(s.bus,l)?;Some((l,w,hd))}) {
+            f.inside=Some((s.bus,l));f.pos=w;f.heading=hd;
+        } else {f.inside=None;}
+    } else { f.inside=None; }
+    f.seat=None;f.vel=DVec2::ZERO;f.lift=0.0;f.vz=0.0;f.face_seat=false;
+}
+
 /// One frame on foot: the walk, the avatar, the camera.
 pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
     // walked in to a driver's place: at the wheel now
@@ -1471,6 +1549,16 @@ pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
     let Some(mut f) = cx.people.on_foot.take() else {
         return;
     };
+    if f.coop_seat.is_none() && f.seat.is_some_and(|(_,k)|k==COOP_SEAT) { stand_coop(&mut f,cx.people.humans.as_ref()); }
+    if let Some(s)=f.coop_seat {
+        let permitted = crate::humans::remote_bus_player(match s.bus {BusId::Ai(id)=>id,_=>0})
+            .is_some_and(|o| cx.net.lan.as_ref().is_some_and(|lan|cx.net.conductors.get(&o)==Some(&lan.my_id)));
+        let aboard=f.seat==Some((s.bus,COOP_SEAT)) || f.inside.is_some_and(|(b,_)|b==s.bus);
+        if !permitted || !aboard || !cx.people.humans.as_ref().is_some_and(|h|h.bus_here(s.bus)) {
+            if f.seat==Some((s.bus,COOP_SEAT)) {stand_coop(&mut f,cx.people.humans.as_ref());}
+            f.coop_seat=None;
+        }
+    }
     let dt64 = dt as f64;
     f.ease_crouch(dt);
     let shift =
@@ -1732,14 +1820,15 @@ pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
         cx.gfx.scene.as_mut(),
     ) {
         // (stepping through a door the feet keep to the step, not to the road under it)
+        let custom=f.coop_seat.filter(|s|f.seat==Some((s.bus,COOP_SEAT)));
         let cmd = AvatarCmd {
             pos: f.pos,
-            heading: f.heading,
+            heading: custom.map(|s|s.rot as f64).unwrap_or(f.heading),
             vel: f.vel,
             lift: f.lift,
             seat: f.seat,
             floor: f.inside.map(|_| f.pos.z).or(f.transit.map(|_| f.pos.z)),
-            aboard: f.inside,
+            aboard: custom.map(|s|(s.bus,s.hip)).or(f.inside),
         };
         h.avatar(AVATAR_KEY, w, cmd, f.kind);
         crate::view_sync::apply_people(h, &mut cx.gfx.gfx.sim_view.people, w, r, scene);
@@ -1765,7 +1854,7 @@ pub(crate) fn tick(cx: &mut OnFootCx, dt: f32) {
     }
     // riding, the view is fixed to the bus, not to the world: it turns with the bus (the
     // walker's own look stays an offset from the bus's heading)
-    let riding = f.inside.or_else(|| {
+    let riding = f.inside.or_else(||f.coop_seat.filter(|s|f.seat==Some((s.bus,COOP_SEAT))).map(|s|(s.bus,s.hip))).or_else(|| {
         f.seat
             .and_then(|(b, k)| cx.people.humans.as_ref()?.seat_floor(b, k).map(|l| (b, l)))
     });
@@ -1943,6 +2032,11 @@ pub(crate) fn remote_walkers(cx: &mut OnFootCx) {
             Some((bus, a.seat, at, bh))
         });
         let cmd = match aboard {
+            Some((bus, Some(k), at, bh)) if k as usize==COOP_SEAT => {
+                let local=glam::Vec3::from(wk.aboard.unwrap().local);
+                if !wk.seated || !local.is_finite() || local.abs().max_element()>39.0 {continue;}
+                AvatarCmd {pos:at,heading:if wk.course.is_finite(){wk.course as f64}else{wk.heading as f64-bh},vel:DVec2::ZERO,lift:0.0,seat:Some((bus,COOP_SEAT)),floor:Some(at.z),aboard:Some((bus,local))}
+            }
             Some((bus, Some(k), at, _)) => AvatarCmd {
                 pos: at,
                 heading: wk.heading as f64,

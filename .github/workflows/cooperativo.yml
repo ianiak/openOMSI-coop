@@ -1,0 +1,104 @@
+name: Cooperativo - Windows x64
+on:
+  push:
+    branches: [cooperativo]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: cooperativo-windows
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/cooperativo' && github.repository != 'openOMSI-org/openOMSI'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check upstream and existing artifact
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git +refs/heads/main:refs/remotes/upstream/main
+          upstream=$(git rev-parse refs/remotes/upstream/main)
+          local_sha=$(git rev-parse HEAD)
+          name="coop-windows-x64-${local_sha:0:12}-${upstream:0:12}"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" == schedule ]]; then
+            count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | .id" | wc -l)
+            if [[ "$count" -gt 0 ]]; then
+              echo 'build=false' >> "$GITHUB_OUTPUT"
+              echo 'Already built this source pair.'
+              exit 0
+            fi
+          fi
+          echo 'build=true' >> "$GITHUB_OUTPUT"
+      - name: Merge upstream in temporary checkout
+        if: steps.plan.outputs.build == 'true'
+        shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.plan.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          git config user.name 'Cooperativo CI'
+          git config user.email 'coop-ci@users.noreply.github.com'
+          if ! git -c commit.gpgsign=false merge --no-edit --no-ff "$UPSTREAM_SHA"; then
+            git status --short
+            echo '::error::Conflito com upstream. Revise o merge localmente; nenhuma branch foi alterada.'
+            exit 1
+          fi
+          # Keep the test-build marker understood by the upstream updater.
+          version=$(sh scripts/version.sh)
+          echo "OPENOMSI_VERSION=${version}-prcoop" >> "$GITHUB_ENV"
+          git rev-parse HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.plan.outputs.build == 'true'
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        if: steps.plan.outputs.build == 'true'
+        with:
+          key: coop-windows-x64
+      - name: Build game
+        if: steps.plan.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p omsi-app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package update and corresponding source
+        if: steps.plan.outputs.build == 'true'
+        shell: pwsh
+        env:
+          UPSTREAM_SHA: ${{ steps.plan.outputs.upstream }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist/coop/plugins/cooperativo | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/openomsi.exe dist/coop/
+          foreach ($file in @('main.lua','catraca.wav','roleta.wav','textures')) {
+            Copy-Item "plugins/cooperativo/$file" dist/coop/plugins/cooperativo/ -Recurse
+          }
+          Copy-Item LICENSE dist/coop/
+          $merged = (git rev-parse HEAD).Trim()
+          @("Cooperativo: $env:GITHUB_SHA", "Upstream: $env:UPSTREAM_SHA", "Merged: $merged", "Version: $env:OPENOMSI_VERSION") | Set-Content dist/coop/BUILD.txt
+          git archive --format=zip --output=dist/coop/source.zip HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash dist/coop/openomsi.exe -Algorithm SHA256).Hash | Set-Content dist/coop/SHA256-exe.txt
+          'Experimental update for an existing compatible OpenOMSI install. Keep data and textures backups. Not a standalone installer.' | Set-Content dist/coop/README-UPDATE.txt
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: ${{ steps.plan.outputs.name }}
+          path: dist/coop/
+          if-no-files-found: error
+          retention-days: 14

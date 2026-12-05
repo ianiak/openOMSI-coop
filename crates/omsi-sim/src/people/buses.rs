@@ -624,6 +624,14 @@ impl PeopleSim {
         new_uid: u64,
         new_vehicle: &mut VehicleInstance,
     ) {
+        self.set_coop_br_fare(None);
+        // The old bus is no longer the cooperative desk. Do not keep a stale sale.
+        if self.coop_br_sale.take().is_some() {
+            self.desk_busy = None;
+            self.request = None;
+            self.paid = None;
+            self.change_due = None;
+        }
         let old = BusId::Ai(placed_bus_id(old_uid));
         let new = BusId::Ai(placed_bus_id(new_uid));
         // (through a free id: Player -> old, new -> Player)
@@ -659,6 +667,7 @@ impl PeopleSim {
         self.seats.remove(&bus);
         self.bus_motion.remove(&bus);
         if bus == BusId::Player {
+            self.set_coop_br_fare(None);
             self.player_cabin = None;
             self.served_stop = None;
         }

@@ -111,6 +111,8 @@ pub mod pose_facts;
 #[rustfmt::skip]
 pub mod money;
 #[rustfmt::skip]
+pub mod coop_br;
+#[rustfmt::skip]
 pub mod world;
 #[cfg(test)]
 #[rustfmt::skip]

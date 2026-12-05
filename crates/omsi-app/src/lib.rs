@@ -193,6 +193,9 @@ mod server;
 #[rustfmt::skip]
 mod player;
 mod plugin_io;
+mod coop_drawer;
+mod coop_mesh;
+mod coop_switch;
 // the plugins' panels (`omsi-plugin-ui`) at their old path, and the app's side of their input
 use omsi_plugin_ui as plugin_ui;
 mod plugin_panels;
@@ -738,6 +741,7 @@ fn assemble_app(args: Args, settings: settings::Settings) -> App {
             window_hidden: false,
             route_arrows: Default::default(),
             plugin_cables: Default::default(),
+            coop_drawer: Default::default(),
             hidden_frames: 0,
             stand_in: None,
             sim_view: Default::default(),

@@ -771,6 +771,7 @@ fn toast_panel_with_theme(t: &Toast, pal: Palette) -> Panel {
         padding: 12.0,
         gap: 4.0,
         background: None,
+        background_gradient: None,
         radius: 10.0,
         accent: Some(accent),
         visible: true,

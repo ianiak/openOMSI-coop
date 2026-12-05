@@ -1,2 +1,8 @@
 *.sh text eol=lf
 *.md text eol=lf
+
+*.rgba binary
+*.o3d binary
+
+*.rgba binary
+*.o3d binary

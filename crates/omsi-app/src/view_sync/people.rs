@@ -385,7 +385,11 @@ impl Humans {
                 .or(c.data.money_points.first())
                 .cloned()
         });
-        if let (Some(m), Some(pt)) = (self.sim.money.as_mut(), point) {
+        if let Some(m) = self.sim.money.as_mut() {
+            let Some(pt) = point else {
+                m.add_virtual_change(coins);
+                return;
+            };
             crate::money::place(
                 m,
                 world,
