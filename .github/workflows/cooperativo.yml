@@ -95,7 +95,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash dist/coop/openomsi.exe -Algorithm SHA256).Hash | Set-Content dist/coop/SHA256-exe.txt
           'Experimental update for an existing compatible OpenOMSI install. Keep data and textures backups. Not a standalone installer.' | Set-Content dist/coop/README-UPDATE.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.plan.outputs.build == 'true'
         with:
           name: ${{ steps.plan.outputs.name }}
