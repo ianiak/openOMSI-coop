@@ -31,10 +31,10 @@ jobs:
           set -euo pipefail
           git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git +refs/heads/main:refs/remotes/upstream/main
           if [[ "$GITHUB_REF" == "refs/heads/integracao-upstream" ]]; then
-          upstream=$(git merge-base HEAD refs/remotes/upstream/main)
-            else
-         upstream=$(git rev-parse refs/remotes/upstream/main)
-            fi
+            upstream=$(git merge-base HEAD refs/remotes/upstream/main)
+          else
+            upstream=$(git rev-parse refs/remotes/upstream/main)
+          fi
           local_sha=$(git rev-parse HEAD)
           name="coop-windows-x64-${local_sha:0:12}-${upstream:0:12}"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
