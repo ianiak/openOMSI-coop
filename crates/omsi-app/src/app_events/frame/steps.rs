@@ -80,6 +80,17 @@ pub(crate) fn traffic_tick(
     0.0
 }
 
+/// The blind spot the traffic sees around the player's bus, written into the bus's scripts
+/// (#2090): `BSM_Left`, `BSM_Right` and `BSM_Rear` turn 1 while there is a car beside or
+/// behind, and their `_Dist` give the gap in metres. Measured from the AI traffic's own
+/// bodies (`omsi_sim::ai_traffic::blind_spot`), so it costs one pass over the cars near the
+/// bus. A vehicle whose `[varlist]` declares none of the six is left exactly as it was.
+pub(crate) fn blind_spot(t: &traffic::Traffic, player: Option<&mut Player>) {
+    let Some(p) = player else { return };
+    let spot = t.sim.blind_spot(player_outline(p));
+    p.vehicle.apply_blind_spot(spot);
+}
+
 /// The AI vehicles round the player's bus that it collides with (none with `collide` off:
 /// the options' [no_collision_vehToVeh], the bus drives through the traffic).
 pub(crate) fn traffic_boxes(t: &traffic::Traffic, player: Option<&mut Player>, collide: bool) {
@@ -447,7 +458,7 @@ pub(crate) fn duty_step(
     game_clock: Option<&omsi_sim::SimClock>,
     learn_loaded: bool,
     plugin_events: Option<&mut Vec<omsi_plugin::GameEvent>>,
-    announce: bool,
+    announce: omsi_sim::timetable_run::announce::Policy,
 ) -> Option<String> {
     if let Some(stop) = p.html_next_stop.take() {
         if d.skip_to(stop) {
@@ -461,13 +472,14 @@ pub(crate) fn duty_step(
     let due = (d.trip_index, d.next_stop);
     let served = d.update(&mut p.vehicle, time);
     // (the depot file's second recording of each stop, for the maps that keep two: a stock
-    // IBIS steps on by itself only when a stop is left - see `auto_announce`)
+    // IBIS steps on by itself only when a stop is left - see `auto_announce`; which of the
+    // three a city announces is the options' (#4033))
     let mut note = None;
-    if announce {
+    if announce.any() {
         // (seconds of play, not the time of day: a night line runs past midnight, and a
         // clock that wraps would hold every press back until the same time the next day)
         let run = game_clock.unwrap_or(&p.vehicle.host.clock).run_time;
-        p.announce.step(d, &mut p.vehicle, run);
+        p.announce.step(d, &mut p.vehicle, run, announce);
         // (#3281) where the game cannot announce, it says so once a trip rather than leaving the
         // player to guess
         if let Some(reason) = p.announce.take_note() {
@@ -632,8 +644,9 @@ pub(crate) fn light_vehicles<'a>(
 
 /// The lighting a picture is drawn with: the weather's (`cloud_drift`, the roads' `wetness`;
 /// `OMSI_WETNESS` in its place), dressed for the bus the camera may be in (`inside`) and the
-/// player's (`driven`: the wind on its glass, `condensation` on it). `animation_time`: the
-/// simulation's seconds the renderer animates the scene by (the rain on the glass).
+/// player's (`driven`: the wind on its glass, `cabin_air`'s condensation and frost on it).
+/// `animation_time` is the simulation's seconds the renderer animates the scene by (the rain
+/// on the glass).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn picture_lighting(
     daylight: &omsi_sim::Daylight,
@@ -644,7 +657,7 @@ pub(crate) fn picture_lighting(
     world: Option<&World>,
     inside: Option<&omsi_sim::VehicleInstance>,
     driven: Option<&omsi_sim::VehicleInstance>,
-    condensation: [f32; 4],
+    cabin_air: &omsi_weather::condensation::CabinAir,
     settings: &crate::settings::Settings,
     animation_time: f32,
     sky: &crate::weather_setup::SkyState,
@@ -660,6 +673,7 @@ pub(crate) fn picture_lighting(
             wetness,
             snow_cover,
             settings.shadows,
+            settings.brightness,
             sky,
         ),
         None => lights::lighting_from(daylight, 50000.0),
@@ -678,7 +692,16 @@ pub(crate) fn picture_lighting(
         .unwrap_or_default()
         - weather.map(crate::rain::weather_wind).unwrap_or_default();
     lighting.animation_time = Some(animation_time);
-    lighting.condensation = condensation;
+    lighting.condensation = cabin_air.appearance();
+    // (the cabin's air against the street's cold decides how much ice grows on the panes;
+    // the defroster's reach is how far up the windscreen it has cleared)
+    let outside = weather.map_or(cabin_air.temp, |w| w.temp.0);
+    lighting.glass_frost = if settings.window_frost {
+        omsi_weather::condensation::frost(cabin_air, outside)
+    } else {
+        0.0
+    };
+    lighting.glass_defrost = omsi_weather::condensation::defrost(cabin_air);
     lighting.cabin_light = inside.map(|v| v.interior_light()).unwrap_or(0.0);
     // an LED panel's dots burn this much above their own colour (16 levels,
     // see `Settings::led_glow`); the panel's picture and its mask are held at
@@ -736,6 +759,7 @@ pub(crate) fn dress_lighting(
         .take(3)
         .collect();
     lighting.detail = settings.detail_textures;
+    lighting.ground_bump = settings.ground_bump;
     lighting.windy_trees = settings.windy_trees();
     if !settings.rain_lights {
         lighting.rain_lights = 0.0;

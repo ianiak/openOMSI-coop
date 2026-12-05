@@ -143,6 +143,7 @@ impl App {
                 }
             }
         }
+        super::accident::exchange(lan, self.session.traffic.as_mut(), dt);
         let setup_ms = lan_tick_started.elapsed().as_secs_f64() * 1000.0;
         let phase = std::time::Instant::now();
         let sent = {
@@ -398,6 +399,14 @@ impl App {
         }
         if let Some(event) = text.strip_prefix("coop-click ") {
             crate::coop_switch::receive(self, from, event);
+            return;
+        }
+        if super::accident::on_command(
+            self.net.lan.as_mut(),
+            self.session.traffic.as_mut(),
+            from,
+            text,
+        ) {
             return;
         }
         let Some(command) = Command::parse(from, text) else {

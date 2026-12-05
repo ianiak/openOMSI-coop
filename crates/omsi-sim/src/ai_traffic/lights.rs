@@ -453,6 +453,7 @@ impl TrafficSim {
 
 pub fn mirror_light_tick(ctl: &mut TrafficLightController, dt: f32, day_time: f64) {
     ctl.request.fill(false);
+    ctl.select_time_program(day_time);
     ctl.start(day_time);
     if !ctl.held {
         ctl.time = (ctl.time + dt.max(0.0) as f64).rem_euclid(ctl.cycle_len());
@@ -475,6 +476,11 @@ pub fn reset_light_runtime(ctl: &mut TrafficLightController, day_time: f64) {
     fresh.offset = ctl.offset;
     fresh.approach = ctl.approach.clone();
     fresh.stops = ctl.stops.clone();
+    // The other programs of the day and the one it was running stay; the clock is seeded
+    // from the time of day again, as `start` does.
+    fresh.base = ctl.base.clone();
+    fresh.times = ctl.times.clone();
+    fresh.running = ctl.running;
     fresh.start(ctl.time - ctl.offset as f64);
     *ctl = fresh;
 }
@@ -487,6 +493,16 @@ pub fn light_holds(aspect: Aspect, gap: f32) -> bool {
     matches!(aspect, Aspect::Red | Aspect::RedYellow | Aspect::Yellow) && gap > 0.0
 }
 
+/// The room a second stop line of a crossing object needs between it and the light the car
+/// went through to get there (m). Shorter than any vehicle: two lines closer together than
+/// this leave no room to stand between them, and the second lies under the car that crossed
+/// the first. A map tagged a stop-line stub of a fraction of a metre with another movement's
+/// light (New Territories East v2's Tai Po junction, `tp_road_FINAL` path 146 -> 200), and
+/// every car that came in on that stub's green was held mid-junction for the other light's
+/// red. A real second stop line has a lane to drive up in - the signalled footpath of a BRT
+/// lane.
+const SECOND_STOP_MIN_GAP: f32 = 3.0;
+
 /// The light that holds a car at the start of `way[k]`.
 ///
 /// A declared entry signal remains authoritative without scenery-object identity. Inside a
@@ -496,7 +512,8 @@ pub fn light_holds(aspect: Aspect, gap: f32) -> bool {
 /// cross traffic - a stop line in mid-junction nobody sees). Another light of the object
 /// on the car's own movement does hold: a second stop line of a turn, the one after a
 /// signalled footpath, which only the object's own paths lead to (the BRT lanes of Berlin
-/// ran through their second red).
+/// ran through their second red), unless there is no room between the two lines (see
+/// `SECOND_STOP_MIN_GAP`).
 pub fn entry_light(net: &Network, way: &[(usize, f32)], k: usize) -> Option<(usize, usize)> {
     let l = way[k].0;
     let light = net.lanes[l].traffic_light?;
@@ -514,12 +531,17 @@ pub fn entry_light(net: &Network, way: &[(usize, f32)], k: usize) -> Option<(usi
         .prev
         .get(l)
         .is_some_and(|p| !p.is_empty() && p.iter().all(|&x| object(x) == Some(here)));
-    for &(p, _) in way[..k].iter().rev() {
+    for (i, &(p, _)) in way[..k].iter().enumerate().rev() {
         if object(p) != Some(here) {
             break;
         }
         if let Some(passed) = net.lanes[p].traffic_light {
-            return (passed != light && inner).then_some(light);
+            if passed == light || !inner {
+                return None;
+            }
+            // (the ways' distances are to the lanes' lines: the room between the two)
+            let gap = way[k].1 - way[i].1;
+            return (gap >= SECOND_STOP_MIN_GAP).then_some(light);
         }
     }
     Some(light)

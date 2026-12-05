@@ -33,11 +33,27 @@ pub(super) fn traffic(cx: TrafficCx, dt: f32) {
         cx.gfx.renderer.as_ref(),
         cx.gfx.scene.as_mut(),
     ) {
-        let bus = cx.player.player.as_ref().map(|p| p.vehicle.position);
-        let camera = cx.view.camera.as_ref().map(|c| c.position);
-        let walking_host = cx.people.on_foot.is_some()
-            && cx.net.lan.as_ref().is_some_and(|l| l.role == omsi_net::Role::Host);
-        let center = if walking_host { camera.or(bus) } else { bus.or(camera) }
+        let center = cx
+            .people
+            .on_foot
+            .as_ref()
+            .map(|f| {
+                if f.seat.is_none() && f.inside.is_none() {
+                    return f.pos;
+                }
+
+                let aboard = cx.people.humans.as_ref().and_then(|h| {
+                    let (bus, local) = f
+                        .seat
+                        .and_then(|(bus, seat)| h.seat_floor(bus, seat).map(|local| (bus, local)))
+                        .or(f.inside)?;
+                    h.cabin_world(bus, local).map(|(at, _)| at)
+                });
+
+                aboard_traffic_center(aboard, f.pos, cx.view.camera.as_ref().map(|c| c.position))
+            })
+            .or_else(|| cx.player.player.as_ref().map(|p| p.vehicle.position))
+            .or_else(|| cx.view.camera.as_ref().map(|c| c.position))
             .unwrap_or(DVec3::ZERO);
         let aspect = cx
             .gfx
@@ -92,6 +108,30 @@ pub(super) fn traffic(cx: TrafficCx, dt: f32) {
                 crate::profile_keys::ProfKey::TrafficPopulate,
                 __t5.elapsed().as_secs_f64(),
             );
+        }
+        // (no AI bus takes the livery of the player's own: #3477 - the traffic's random buses
+        // of that file draw another paint, number and plate, the timetable's depot buses
+        // leave the player's line of the ailists alone)
+        if let Some(p) = cx.player.player.as_ref() {
+            let mine = omsi_sim::livery::PlayerLivery::of(&p.vehicle);
+            // (the random buses of the player's file draw another paint, number and plate)
+            t.sim.set_player_livery(Some(mine.clone()));
+            // (and the timetable's depot buses leave the player's line of the ailists alone)
+            if let Some(s) = cx.traffic.schedule.as_mut() {
+                if s.sim.player_bus.as_ref() != Some(&mine) {
+                    s.sim.set_player_bus(Some(mine));
+                }
+            }
+        } else {
+            // (on foot there is no own livery to keep out of the AI's draw)
+            if t.sim.player_livery.is_some() {
+                t.sim.set_player_livery(None);
+            }
+            if let Some(s) = cx.traffic.schedule.as_mut() {
+                if s.sim.player_bus.is_some() {
+                    s.sim.set_player_bus(None);
+                }
+            }
         }
         if let Some(s) = cx.traffic.schedule.as_mut() {
             if let Some(blocks) = s.poll_transit() {
@@ -192,6 +232,8 @@ pub(super) fn traffic(cx: TrafficCx, dt: f32) {
             cx.player.player.as_mut(),
             cx.common.settings.collision_vehicles,
         );
+        // the blind spot the traffic sees beside and behind the bus (#2090)
+        steps::blind_spot(t, cx.player.player.as_mut());
         // (the sounds and the picture only in the frame's last tick: the triggers the cars
         // fire wait in them until then, and only the last tick's state is drawn)
         let view_due = cx.clock.fixed_tick.view_due();
@@ -244,4 +286,36 @@ pub(super) fn traffic(cx: TrafficCx, dt: f32) {
             __t4.elapsed().as_secs_f64(),
         );
     }
+}
+
+fn aboard_traffic_center(aboard: Option<DVec3>, walker: DVec3, camera: Option<DVec3>) -> DVec3 {
+    aboard
+        .filter(|at| at.is_finite())
+        .or_else(|| walker.is_finite().then_some(walker))
+        .or(camera)
+        .unwrap_or(walker)
+}
+
+#[test]
+fn aboard_traffic_center_prefers_walker_over_camera() {
+    let seat = DVec3::new(100.0, 200.0, 0.0);
+    let walker = DVec3::new(150.0, 250.0, 0.0);
+    let camera = DVec3::new(5000.0, 5000.0, 0.0);
+    let invalid = DVec3::new(f64::NAN, 0.0, 0.0);
+
+    assert_eq!(
+        aboard_traffic_center(Some(seat), walker, Some(camera)),
+        seat
+    );
+
+    assert_eq!(aboard_traffic_center(None, walker, Some(camera)), walker);
+
+    assert_eq!(
+        aboard_traffic_center(Some(invalid), walker, Some(camera)),
+        walker
+    );
+
+    assert_eq!(aboard_traffic_center(None, invalid, Some(camera)), camera);
+
+    assert_eq!(aboard_traffic_center(None, walker, None), walker);
 }

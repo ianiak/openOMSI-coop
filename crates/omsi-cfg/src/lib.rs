@@ -32,7 +32,9 @@ pub mod flags;
 pub mod install_search;
 mod keywords;
 pub mod lang;
+mod mods;
 pub mod number;
+pub mod overrides;
 pub mod panic_guard;
 pub mod par;
 pub mod profile_keys;
@@ -44,6 +46,7 @@ pub mod upscaler_files;
 pub mod vfs;
 mod walk;
 pub use install_search::find_original_install;
+pub use mods::{mod_dirs, mount_mod_dirs};
 pub use number::{parse_f32, parse_f64, parse_i32, parse_i64};
 pub use vfs::{add_content_zip, mount_zip};
 use walk::{pop_within, resolve_existing};
@@ -782,6 +785,20 @@ fn owner_root<'a>(path: &Path, roots: &'a [PathBuf]) -> Option<&'a PathBuf> {
         .iter()
         .filter(|r| path.starts_with(r))
         .max_by_key(|r| r.components().count())
+}
+
+/// A file as OMSI names it relative to a content root (`Vehicles/Bus/bus.bus`), with `/`
+/// separators. A path already relative to the game root is returned as it is; an absolute
+/// path outside every content root is not one of OMSI's files and gives None.
+pub fn content_relative(path: &Path) -> Option<String> {
+    if path.is_relative() {
+        return Some(path.to_string_lossy().replace('\\', "/"));
+    }
+    let roots = content_roots();
+    let owner = owner_root(path, &roots)?;
+    path.strip_prefix(owner)
+        .ok()
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
 }
 
 /// The same relative location of `base` under `root` (None if `base` belongs to `root`
