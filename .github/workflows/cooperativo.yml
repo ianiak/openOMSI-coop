@@ -1,7 +1,7 @@
 name: Cooperativo - Windows x64
 on:
   push:
-    branches: [cooperativo]
+    branches: [cooperativo, integracao-upstream]]
   schedule:
     - cron: '23 */6 * * *'
   workflow_dispatch:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/cooperativo' && github.repository != 'openOMSI-org/openOMSI'
+    if: (github.ref == 'refs/heads/cooperativo' || github.ref == 'refs/heads/integracao-upstream') && github.repository != 'openOMSI-org/openOMSI'
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -30,7 +30,11 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git +refs/heads/main:refs/remotes/upstream/main
-          upstream=$(git rev-parse refs/remotes/upstream/main)
+          if [[ "$GITHUB_REF" == "refs/heads/integracao-upstream" ]]; then
+          upstream=$(git merge-base HEAD refs/remotes/upstream/main)
+            else
+         upstream=$(git rev-parse refs/remotes/upstream/main)
+            fi
           local_sha=$(git rev-parse HEAD)
           name="coop-windows-x64-${local_sha:0:12}-${upstream:0:12}"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
