@@ -69,14 +69,21 @@ pub(crate) fn fit_drawer(lo:Vec3,hi:Vec3,flip:bool)->Option<Mat4>{
 }
 fn fitted_money()->Vec<(usize,f32,Mat4)> {
     let mut v=Vec::new();
-    let rows=[2.672,2.755,2.836,2.918,3.083];
-    // Five independent coin wells on the left. Three notes on the right, flat and accessible.
-    for (i,y) in rows.into_iter().enumerate() {for j in 0..3 {let x=0.335+j as f32*0.045;v.push((i,0.0,Mat4::from_translation(Vec3::new(x,y,2.2535))*Mat4::from_scale(Vec3::splat(1.0))));}}
-    for (i,y) in [2.672,2.836,3.083].into_iter().enumerate(){v.push((i+5,0.0,Mat4::from_translation(Vec3::new(0.578,y,2.2535))*Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2)*Mat4::from_scale(Vec3::splat(0.9))));}
+    // Six wells on the right: 5c+10c, 25c+50c, R$1, R$2, R$5, R$10.
+    // Keep the denomination order identical to the manual layout (and hit testing).
+    for (i,y) in [2.656,2.688,2.739,2.771,2.836].into_iter().enumerate() {
+        for x in [0.530,0.570,0.610] {
+            v.push((i,0.0,Mat4::from_translation(Vec3::new(x,y,2.2535))));
+        }
+    }
+    for (i,y) in [2.911,2.990,3.083].into_iter().enumerate() {
+        v.push((i+5,0.0,Mat4::from_translation(Vec3::new(0.570,y,2.2535))
+            *Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2)*Mat4::from_scale(Vec3::splat(0.82))));
+    }
     v
 }
 #[derive(Default)]
-pub(crate) struct Drawer { scene: u64, setup: Option<Setup>, instances: Vec<(usize,usize,f32)>, clicks: std::collections::VecDeque<(u32,usize)>, box_instance:Option<usize>, replacement:Option<Placement>, replacement_requested:bool, pub(crate) gesture: Option<crate::coop_switch::Gesture> }
+pub(crate) struct Drawer { scene: u64, setup: Option<Setup>, instances: Vec<(usize,usize,f32)>, clicks: std::collections::VecDeque<(u32,usize)>, box_instance:Option<usize>, lid_instance:Option<usize>, replacement:Option<Placement>, replacement_requested:bool, pub(crate) gesture: Option<crate::coop_switch::Gesture> }
 impl Drawer {
     fn clear(&mut self) { self.setup=None; self.clicks.clear(); }
     fn matrices(s: Setup) -> Vec<(usize,f32,Mat4)> {
@@ -86,7 +93,7 @@ impl Drawer {
         v
     }
     pub(crate) fn sync(&mut self, bus: Option<(u32,&VehicleInstance)>, requested:bool, local:Option<Placement>, shared:Option<Placement>, shared_light:f32, r:&Renderer, scene:&mut Scene) {
-        if self.scene!=scene.serial { self.scene=scene.serial; self.instances.clear(); self.clicks.clear(); self.box_instance=None; self.replacement=None; }
+        if self.scene!=scene.serial { self.scene=scene.serial; self.instances.clear(); self.clicks.clear(); self.box_instance=None; self.lid_instance=None; self.replacement=None; }
         let current=self.setup.zip(bus).filter(|(s,(id,_))|s.owner==*id);
         self.replacement_requested=requested;
         self.replacement=None;
@@ -109,6 +116,14 @@ impl Drawer {
                         let mat=r.add_material(scene,tex,AlphaMode::Opaque,if tex.is_some(){[1.0;4]}else{[0.32,0.32,0.32,1.0]},false);
                         let m=r.add_mesh(scene,&mesh);
                         self.box_instance=Some(r.add_instance(scene,m,origin,rot,vec![mat]));
+                        // The original left-hand cover shares the box coordinate system and material.
+                        if let Ok(lid)=omsi_o3d::parse_o3d(include_bytes!("coop_drawer_assets/interior_tampa2.o3d")) {
+                            let lid_mesh=omsi_geometry::mesh_from_o3d(&lid);
+                            if !lid_mesh.indices.is_empty() {
+                                let lm=r.add_mesh(scene,&lid_mesh);
+                                self.lid_instance=Some(r.add_instance(scene,lm,origin,rot,vec![mat]));
+                            }
+                        }
                     }
                 }
             }
@@ -125,6 +140,13 @@ impl Drawer {
             for ((inst,_,_),(_,_,local)) in self.instances.iter().zip(matrices) {
                 r.set_transform(scene,*inst,origin,rot*local);r.set_interior(scene,*inst,light);r.set_params(scene,*inst,&[],show,&[]);
             }
+            if let Some(inst)=self.lid_instance {
+                if fitting && show {
+                    r.set_transform(scene,inst,origin,rot);
+                    r.set_interior(scene,inst,light);
+                    r.set_params(scene,inst,&[],true,&[]);
+                } else {r.set_params(scene,inst,&[],false,&[]);}
+            }
             if let Some(inst)=self.box_instance {
                 if let Some(p)=frame {
                     r.set_transform(scene,inst,origin,rot);r.set_interior(scene,inst,light);r.set_params(scene,inst,&[],true,&[]);
@@ -136,6 +158,7 @@ impl Drawer {
         } else {
             for (inst,_,_) in &self.instances {r.set_params(scene,*inst,&[],false,&[]);}
             if let Some(inst)=self.box_instance {r.set_params(scene,inst,&[],false,&[]);}
+            if let Some(inst)=self.lid_instance {r.set_params(scene,inst,&[],false,&[]);}
         }
         if current.is_none() && self.setup.is_some(){self.clear();}
     }
@@ -289,6 +312,26 @@ mod tests {
         }
         assert!(fit_drawer(Vec3::ZERO,Vec3::splat(4.0),false).is_none());
         assert_eq!(fitted_money().len(),18);
+    }
+    #[test] fn compact_drawer_money_is_on_uncovered_side() {
+        let money=fitted_money();
+        assert_eq!(money.len(),18);
+        let mut bounds=Vec::new();
+        for (i,_,m) in money {
+            let (w,h)=if i<5 {(0.014,0.014)} else {(0.032,0.070)};
+            let mut lo=Vec3::splat(f32::INFINITY);
+            let mut hi=Vec3::splat(f32::NEG_INFINITY);
+            for x in [-w,w] {for y in [-h,h] {
+                let p=m.transform_point3(Vec3::new(x,y,0.002));
+                lo=lo.min(p); hi=hi.max(p);
+            }}
+            assert!(lo.x>0.510396 && hi.x<0.633 && lo.y>2.638 && hi.y<3.112);
+            for (a,b) in &bounds {
+                let a:&Vec3=a; let b:&Vec3=b;
+                assert!(hi.x<=a.x || lo.x>=b.x || hi.y<=a.y || lo.y>=b.y);
+            }
+            bounds.push((lo,hi));
+        }
     }
     #[test] fn cooperative_drawer_layout() {
         let g=Group::parse(&[0.0,0.0,1.0,0.01,1.0,0.0]).unwrap();
