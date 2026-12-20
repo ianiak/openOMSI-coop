@@ -3,7 +3,7 @@ on:
   push:
     branches: [cooperativo, integracao-upstream]
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '13,43 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,12 +29,11 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git +refs/heads/main:refs/remotes/upstream/main
-          if [[ "$GITHUB_REF" == "refs/heads/integracao-upstream" ]]; then
-            upstream=$(git merge-base HEAD refs/remotes/upstream/main)
-          else
-            upstream=$(git rev-parse refs/remotes/upstream/main)
-          fi
+          tag=$(gh api repos/openOMSI-org/openOMSI/releases/latest --jq '.tag_name')
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git "refs/tags/$tag"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "OpenOMSI release: $tag ($upstream)"
           local_sha=$(git rev-parse HEAD)
           name="coop-windows-x64-${local_sha:0:12}-${upstream:0:12}"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
@@ -53,6 +52,7 @@ jobs:
         shell: bash
         env:
           UPSTREAM_SHA: ${{ steps.plan.outputs.upstream }}
+          UPSTREAM_TAG: ${{ steps.plan.outputs.tag }}
         run: |
           set -euo pipefail
           git config user.name 'Cooperativo CI'
@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
           # Keep the test-build marker understood by the upstream updater.
-          version=$(sh scripts/version.sh)
+          version="${UPSTREAM_TAG#v}"
           echo "OPENOMSI_VERSION=${version}-prcoop" >> "$GITHUB_ENV"
           git rev-parse HEAD
       - uses: dtolnay/rust-toolchain@stable
