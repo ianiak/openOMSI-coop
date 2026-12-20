@@ -1039,6 +1039,15 @@ pub fn weather_dimming(e_nat: f32, e_clear: f32, sun_z: f32) -> f32 {
     (ratio.ln() * WEATHER_DARKEN * day).exp()
 }
 
+/// The eye does not make up all of the dusk's falling light: after the sun is down the
+/// picture is held up to two stops under what a full adaptation would show, back to the
+/// night's own exposure by the end of the twilight (a sun 12° under the horizon), so that
+/// the blue hour reads as dusk and not as a dimmed day. `sun_z` is the sine of the elevation.
+pub fn twilight_dimming(sun_z: f32) -> f32 {
+    let after_sunset = 1.0 - smoothstep(-0.05, 0.0, sun_z);
+    (-2.0 * after_sunset * smoothstep(-0.21, -0.09, sun_z)).exp2()
+}
+
 /// A downpour's own gloom by day on top of its clouds' (`weather_dimming`): the curtain of
 /// water between the eye and the sky takes the light again - a cloudburst at noon is a
 /// dusk, the street lamps' sensors switch on. 1 without rain and by night, some 0.3 at
@@ -1177,6 +1186,14 @@ mod tests {
             (0.1..0.6).contains(&lamp) && (0.0004..0.03).contains(&sky),
             "lamp {lamp} sky {sky}"
         );
+    }
+
+    #[test]
+    fn twilight_dims_only_after_the_sun_is_down() {
+        assert_eq!(twilight_dimming(0.0), 1.0);
+        assert_eq!(twilight_dimming(0.5), 1.0);
+        assert!(twilight_dimming(-0.05) < 0.3);
+        assert_eq!(twilight_dimming(-0.5), 1.0);
     }
 
     #[test]
@@ -1426,5 +1443,16 @@ mod tests {
             assert!((back - v).abs() <= v.abs() * 1e-3 + 1e-6, "{v} -> {back}");
         }
         assert_eq!(f16_bits(1e9), 0x7c00);
+    }
+}
+
+pub(crate) fn half_to_f32(b: u16) -> f32 {
+    let sign = if b & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let e = ((b >> 10) & 0x1f) as i32;
+    let m = (b & 0x3ff) as f32;
+    match e {
+        0 => sign * m / 1024.0 * 2f32.powi(-14),
+        31 => sign * f32::INFINITY,
+        _ => sign * (1.0 + m / 1024.0) * 2f32.powi(e - 15),
     }
 }

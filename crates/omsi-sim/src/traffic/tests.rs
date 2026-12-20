@@ -237,6 +237,27 @@ fn slows_down_for_a_bend() {
     assert!(v < 7.5, "entered the bend at {v} m/s");
 }
 
+/// On a wet or snowy road the tyres hold less sideways: the bend is taken slower, by the
+/// square root of the grip the driver allows for (a dry road is as before).
+#[test]
+fn takes_a_bend_slower_on_a_slippery_road() {
+    let net = junction();
+    let at_bend = |caution: f32| {
+        let mut car = AiState::new(0, 0.0, 7);
+        car.caution = caution;
+        car.plan_next(&net);
+        car.s = net.lanes[0].length() - 0.5;
+        (car.curve_speed(&net), car.curve_speed_cached(&net))
+    };
+    let (dry, dry_cached) = at_bend(1.0);
+    let (snow, snow_cached) = at_bend(0.75);
+    assert!((dry - dry_cached).abs() < 1e-3 && (snow - snow_cached).abs() < 1e-3);
+    assert!(
+        (snow / dry - 0.75).abs() < 0.02,
+        "dry {dry:.2} m/s, snow {snow:.2} m/s"
+    );
+}
+
 /// A pull-out started a few metres before the car's lane ends (a road of short spline
 /// pieces) carries on across the joint and ends on the lane beside's next piece, without
 /// a jump: it used to be finished at the joint, the car moved sideways in one frame.
@@ -2389,4 +2410,30 @@ fn a_crossing_runs_the_program_the_time_of_day_calls_for() {
         seen.contains(&Aspect::Red),
         "the day program ran a full cycle"
     );
+}
+
+/// On a wet or snowy road a driver wants less speed on a free road and keeps further back.
+#[test]
+fn a_cautious_driver_goes_slower_and_further_back() {
+    let net = straight_road(&[(900.0, 50.0)]);
+    let accel = |caution: f32, lead: Option<Lead>| {
+        let mut car = AiState::new(0, 0.0, 7);
+        car.caution = caution;
+        car.speed = 12.0;
+        car.plan_next(&net);
+        car.desired_accel(&net, lead, None)
+    };
+    // the dry road's cruise is past the snowy road's: the cautious driver brakes back
+    assert!(accel(0.75, None) < accel(1.0, None));
+    let lead = Some(Lead {
+        gap: 22.0,
+        speed: 12.0,
+        acc: 0.0,
+    });
+    assert!(accel(0.75, lead) < accel(1.0, lead));
+    // the time gap kept: a third longer under snow
+    let mut car = AiState::new(0, 0.0, 7);
+    let dry = car.envelope().headway;
+    car.caution = 0.75;
+    assert!((car.envelope().headway - dry / 0.75).abs() < 1e-5);
 }

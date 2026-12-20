@@ -71,6 +71,29 @@ impl App {
         ));
     }
 
+    /// The IBIS one stop back (`-1`) or on (`1`), as its own stop keys move it, both ways
+    /// (#4529: the phone's buttons, where the IBIS is hard to tap while driving). The duty
+    /// keeps its own next stop; the announcements follow the IBIS.
+    pub(crate) fn ibis_step(&mut self, by: i32) {
+        let Some(p) = self.player.as_mut() else {
+            return;
+        };
+        let mut moved = None;
+        for var in ["IBIS_busstop", "ibox_busstop"] {
+            if let Some(now) = p.vehicle.var(var).filter(|v| v.is_finite()) {
+                let to = (now.round() as i32 + by).max(0) as f32;
+                p.vehicle.set_var(var, to);
+                moved = Some(to);
+            }
+        }
+        let msg = match moved {
+            Some(_) if by < 0 => "IBIS: previous stop",
+            Some(_) => "IBIS: next stop",
+            None => "This bus has no IBIS stop to change",
+        };
+        self.service_msg = Some((omsi_ui::tr(msg).into_owned(), 2.0));
+    }
+
     #[cfg(windows)]
     fn vr_action(&mut self, name: &str) -> bool {
         if name == "vr_toggle_mode" {
@@ -166,6 +189,44 @@ impl App {
         self.service_msg = Some((msg, 3.0));
     }
 
+    /// The bus's timetable camera (`[view_schedule]`), or its ticket desk camera
+    /// (`[view_ticketselling]`): the driver's view switches to it, and back when it is on it
+    /// already. The timetable window is not touched (`view_set_schedule` does that, #3115).
+    /// False when there is no bus, or it has no such camera.
+    pub(crate) fn special_camera(&mut self, schedule: bool) -> bool {
+        let Some(p) = self.player.as_mut() else {
+            return false;
+        };
+        let def = &p.vehicle.ty.def;
+        let cam = if schedule {
+            def.view_schedule
+        } else {
+            def.view_ticketselling
+        };
+        let n = def.cameras_driver.len().max(1);
+        let all = p.driver_camera_count().max(1);
+        // (the choice counts from the standard camera, over the coupled parts'
+        // cameras as well: `Player::driver_camera_slot`)
+        if let Some(c) = cam
+            .filter(|c| *c < def.cameras_driver.len())
+            .map(|c| (c + all - def.camera_std % n) % all)
+        {
+            let back = p.cam_before_special.take();
+            if self.view == "driver" && p.cam_choice.0 == c {
+                p.cam_choice.0 = back.unwrap_or(0);
+            } else {
+                p.cam_before_special = Some(p.cam_choice.0);
+                p.cam_choice.0 = c;
+                self.view = "driver".into();
+            }
+            self.sync_view_look();
+            return true;
+        } else if !schedule {
+            self.service_msg = Some(("This bus has no ticket desk camera".into(), 3.0));
+        }
+        false
+    }
+
     /// One of OMSI's global key actions; false when it is not one this game does.
     pub(crate) fn game_action(&mut self, name: &str) -> bool {
         #[cfg(windows)]
@@ -177,22 +238,7 @@ impl App {
             "pax_door_request" => self.request_passenger_door(),
             // the menu Esc opens (a controller has no Esc): pressed again, it closes the menu
             // and whatever list it had open, as leaving them with Esc does
-            "open_menu" => {
-                if self.menus.game_menu.is_some() || self.menus.chooser.is_some() {
-                    if self.menus.key_capture.is_some() {
-                        self.cancel_key_capture();
-                    }
-                    self.menus.chooser = None;
-                    self.menus.admin_list = None;
-                    self.menus.list_kind = None;
-                    self.menus.dropdown = None;
-                    if self.menus.game_menu.is_some() {
-                        self.close_game_menu();
-                    }
-                } else {
-                    self.open_game_menu();
-                }
-            }
+            "open_menu" => self.toggle_game_menu(),
             "screenshot" => self.take_screenshot(),
             "flashlight" => self.toggle_flashlight(),
             "headlight_flash" => self.tap_headlight_flash(),
@@ -229,7 +275,11 @@ impl App {
             }
             "view_set_driver" => self.view = "driver".into(),
             "view_set_passenger" => self.view = "pax".into(),
-            "view_set_outside" => self.view = "outside".into(),
+            // (F3: the plain outside view, so no map camera; F4 sets one)
+            "view_set_outside" => {
+                self.view = "outside".into();
+                self.cam.map_camera = None;
+            }
             // the cabin (the driver's or the passenger's) and the outside, one press apart:
             // what a single button on a controller wants. `view_toggle_viewpoint` is the
             // four-mode cycle, with the map in it, and stays where it is.
@@ -240,25 +290,35 @@ impl App {
                     } else {
                         "outside".into()
                     };
+                    self.cam.map_camera = None;
                 }
             }
             "view_set_map" => {
                 // OMSI's map view (F4) is a camera flown over the map; the city map of the
-                // navigator stays on Shift+M
-                if self.view != "free" {
-                    if let (Some(cam), Some(p)) = (self.camera.as_mut(), self.player.as_ref()) {
-                        let h = (p.vehicle.heading as f32).to_radians();
-                        cam.position = p.vehicle.position
-                            + glam::DVec3::new(
-                                -(h.sin() as f64) * 25.0,
-                                -(h.cos() as f64) * 25.0,
-                                30.0,
-                            );
-                        cam.yaw = p.vehicle.heading as f32;
-                        cam.pitch = -45.0;
-                    }
+                // navigator stays on Shift+M. Use the outside view mode so WASD does not
+                // fly the camera, matching OMSI 2's F4 behaviour. Store the map camera
+                // position so it survives the outside-camera rebuild in camera_look. From the
+                // F3 outside view too: the map camera is what tells F4 from F3 (F3 has none,
+                // and keeps its right-button zoom).
+                if let (Some(cam), Some(p)) = (self.camera.as_mut(), self.player.as_ref()) {
+                    let h = (p.vehicle.heading as f32).to_radians();
+                    cam.position = p.vehicle.position
+                        + glam::DVec3::new(
+                            -(h.sin() as f64) * 25.0,
+                            -(h.cos() as f64) * 25.0,
+                            30.0,
+                        );
+                    cam.yaw = p.vehicle.heading as f32;
+                    cam.pitch = -45.0;
+                    self.cam.map_camera = Some(cam.clone());
                 }
-                self.view = "free".into();
+                // (no bus to fly over - a spectator, a dedicated server's view: the free camera,
+                // from where the view is looking, as before)
+                self.view = if self.player.is_some() {
+                    "outside".into()
+                } else {
+                    "free".into()
+                };
                 self.cam.ego = false;
             }
             // the timetable and the ticket desk each have a camera of their own in the bus
@@ -269,34 +329,7 @@ impl App {
                 if schedule {
                     self.menus.timetable = !self.menus.timetable;
                 }
-                if let Some(p) = self.player.as_mut() {
-                    let def = &p.vehicle.ty.def;
-                    let cam = if schedule {
-                        def.view_schedule
-                    } else {
-                        def.view_ticketselling
-                    };
-                    let n = def.cameras_driver.len().max(1);
-                    let all = p.driver_camera_count().max(1);
-                    // (the choice counts from the standard camera, over the coupled parts'
-                    // cameras as well: `Player::driver_camera_slot`)
-                    if let Some(c) = cam
-                        .filter(|c| *c < def.cameras_driver.len())
-                        .map(|c| (c + all - def.camera_std % n) % all)
-                    {
-                        let back = p.cam_before_special.take();
-                        if self.view == "driver" && p.cam_choice.0 == c {
-                            p.cam_choice.0 = back.unwrap_or(0);
-                        } else {
-                            p.cam_before_special = Some(p.cam_choice.0);
-                            p.cam_choice.0 = c;
-                            self.view = "driver".into();
-                        }
-                        self.sync_view_look();
-                    } else if !schedule {
-                        self.service_msg = Some(("This bus has no ticket desk camera".into(), 3.0));
-                    }
-                }
+                let _ = self.special_camera(schedule);
             }
             "view_toggle_informationdisplay" => self.set_info_bar(!self.menus.info_bar),
             "view_toggle_route_arrows" => self.toggle_route_arrows(),
@@ -370,7 +403,8 @@ impl App {
                 let mode = match self.view.as_str() {
                     "driver" => 0,
                     "pax" => 1,
-                    "outside" => 2,
+                    // (the map, F4, is the outside view with a map camera)
+                    "outside" if self.cam.map_camera.is_none() => 2,
                     _ => 3,
                 };
                 let next = if name == "view_toggle_viewpoint" {
@@ -661,14 +695,18 @@ impl App {
         }
     }
 
-    /// The same switch the Alt quick menu's arrows tile flips, without opening the menu (#3118).
+    /// The Alt quick menu's arrows tile, and its key (#3118): the dynamic and the map-placed arrows
+    /// together.
     pub(crate) fn toggle_route_arrows(&mut self) {
-        crate::game_lists::option_do(
-            self,
-            "nav_dynamic_arrows",
-            "",
-            crate::game_lists::Move::Next,
-        );
+        let shown = self.settings.route_arrows_shown();
+        for (id, on) in [
+            ("nav_dynamic_arrows", self.settings.nav_dynamic_arrows),
+            ("nav_map_arrows", self.settings.nav_map_arrows),
+        ] {
+            if on == shown {
+                crate::game_lists::option_do(self, id, "", crate::game_lists::Move::Next);
+            }
+        }
     }
 
     pub(crate) fn toggle_cruise(&mut self) {
@@ -841,7 +879,66 @@ mod flash_action_tests {
         app.player
             .as_mut()
             .unwrap()
-            .tick(1.0 / 60.0, None, true, false, 0.0);
+            .tick(1.0 / 60.0, None, true, false, 0.0, true);
         assert_eq!(app.player.as_ref().unwrap().vehicle.var("beam"), Some(0.0));
+    }
+}
+
+#[cfg(test)]
+mod map_view_tests {
+    fn app(with_bus: bool) -> crate::App {
+        let mut app = crate::assemble_app(
+            <crate::cli::Args as clap::Parser>::parse_from(["openomsi"]),
+            Default::default(),
+        );
+        if with_bus {
+            let vehicle = crate::schedule::tests::script_test_vehicle("", "", "");
+            app.player = Some(crate::spawn::test_player(vehicle, vec![]));
+        }
+        app.camera = Some(omsi_render::Camera {
+            position: glam::DVec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov_deg: 60.0,
+            near: 0.1,
+            far: 1000.0,
+        });
+        app
+    }
+
+    #[test]
+    fn f4_sets_the_map_camera_and_f3_drops_it() {
+        let mut app = app(true);
+        app.game_action("view_set_outside");
+        assert!(app.cam.map_camera.is_none(), "F3 is the plain outside view");
+        app.game_action("view_set_map");
+        assert_eq!(app.view, "outside");
+        assert!(
+            app.cam.map_camera.is_some(),
+            "F4 from F3 sets the map camera"
+        );
+        app.game_action("view_set_outside");
+        assert_eq!(app.view, "outside");
+        assert!(app.cam.map_camera.is_none(), "F3 from F4 drops it");
+    }
+
+    #[test]
+    fn the_viewpoint_cycle_goes_on_from_the_map_to_the_drivers_view() {
+        let mut app = app(true);
+        app.game_action("view_set_map");
+        app.game_action("view_toggle_viewpoint");
+        assert_eq!(app.view, "driver");
+        app.game_action("view_set_outside");
+        app.game_action("view_toggle_viewpoint");
+        assert_eq!(app.view, "outside");
+        assert!(app.cam.map_camera.is_some(), "from F3 the cycle goes to F4");
+    }
+
+    #[test]
+    fn without_a_bus_f4_is_the_free_camera() {
+        let mut app = app(false);
+        app.game_action("view_set_map");
+        assert_eq!(app.view, "free");
     }
 }

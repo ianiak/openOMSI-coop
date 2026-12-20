@@ -1,6 +1,7 @@
 //! Textures on the GPU: uploads (prepared off the main thread, or with their mips made on
 //! the GPU), render targets, replacing, shrinking and rebinding them.
 
+use super::texture_format::{blocks_taken, wgpu_format};
 use crate::pipelines::mip::MipAverage;
 use crate::*;
 
@@ -168,7 +169,7 @@ fn create_texture_checked(
     }
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let texture = device.create_texture(desc);
+    let texture = device.tracked_texture(desc);
     let invalid = pollster::block_on(validation.pop());
     let out_of_memory = pollster::block_on(memory.pop());
     if out_of_memory.is_some() {
@@ -203,7 +204,7 @@ fn smaller_upload(data: &omsi_texture::TextureData) -> Option<omsi_texture::Text
         return None;
     }
     let mut small = fit_texture(data, side / 2)?;
-    if small.format.is_compressed() && (small.width % 4 != 0 || small.height % 4 != 0) {
+    if !small.format.block_aligned(small.width, small.height) {
         let rgba =
             small
                 .format
@@ -229,7 +230,7 @@ fn smaller_upload(data: &omsi_texture::TextureData) -> Option<omsi_texture::Text
 /// A texture that could not be made, drawn as one plain grey texel (its slot counts no
 /// bytes; the next upload of that picture tries again).
 pub(crate) fn stand_in_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> GpuTexture {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = device.tracked_texture(&wgpu::TextureDescriptor {
         label: Some("stand-in"),
         size: wgpu::Extent3d {
             width: 1,
@@ -297,13 +298,7 @@ pub fn prepare_texture(
     }
     let _turn = gl_worker_turn();
     use omsi_texture::PixelFormat;
-    let format = match data.format {
-        PixelFormat::Rgba8 => wgpu::TextureFormat::Rgba8UnormSrgb,
-        PixelFormat::Bc1 => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
-        PixelFormat::Bc2 => wgpu::TextureFormat::Bc2RgbaUnormSrgb,
-        PixelFormat::Bc3 => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
-        PixelFormat::Bc7 => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
-    };
+    let format = wgpu_format(data.format)?;
     let (w, h) = (data.width.max(1), data.height.max(1));
     if data.levels.is_empty()
         || (data.format == PixelFormat::Rgba8
@@ -314,13 +309,7 @@ pub fn prepare_texture(
     {
         return None;
     }
-    if data.format.is_compressed()
-        && (!device
-            .features()
-            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
-            || w % 4 != 0
-            || h % 4 != 0)
-    {
+    if !blocks_taken(device, data.format, w, h) {
         return None;
     }
     if let Some((level, have, need)) = first_short_mip(data) {
@@ -355,6 +344,9 @@ pub fn prepare_texture(
             return smaller_upload(data)
                 .and_then(|small| prepare_texture(device, queue, &small))
                 .or_else(|| Some(PreparedTexture(stand_in_texture(device, queue))));
+        }
+        Err(TextureCreationError::Invalid) if data.format.is_mobile_compressed() => {
+            return None; // Retry through the normal RGBA upload path.
         }
         Err(TextureCreationError::Invalid) => {
             return Some(PreparedTexture(stand_in_texture(device, queue)));
@@ -758,10 +750,16 @@ impl Renderer {
         diffuse: TextureId,
         set: &omsi_texture::pbr::PbrImages,
     ) {
+        if !self.pbr_maps_enabled() {
+            return;
+        }
         // stored so that the sRGB textures give back the bytes as they are: a normal map's
         // 128 read as 0.22 through the sRGB curve bent every normal
-        let lut: Vec<u8> = (0..256)
-            .map(|v| {
+        // All PBR images use the same byte conversion. Cache the exact table
+        // once rather than evaluate 256 transfer functions for each material set.
+        static LUT: std::sync::OnceLock<[u8; 256]> = std::sync::OnceLock::new();
+        let lut = LUT.get_or_init(|| {
+            std::array::from_fn(|v| {
                 let l = v as f32 / 255.0;
                 let s = if l <= 0.003_130_8 {
                     l * 12.92
@@ -770,7 +768,7 @@ impl Renderer {
                 };
                 (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8
             })
-            .collect();
+        });
         let mut up = |img: &omsi_texture::Image| {
             let data = omsi_texture::Image {
                 width: img.width,
@@ -849,9 +847,10 @@ impl Renderer {
             return t.0;
         }
         let (w, h) = (data.width.max(1), data.height.max(1));
-        let blocks_ok =
-            !data.format.is_compressed() || (self.supports_bc() && w % 4 == 0 && h % 4 == 0);
-        if !blocks_ok || data.levels.is_empty() {
+        if !blocks_taken(&self.device, data.format, w, h)
+            || data.format.is_mobile_compressed()
+            || data.levels.is_empty()
+        {
             // a device without block formats (the loader was told otherwise): decode
             let rgba = match data.levels.first() {
                 Some(l) => data.format.decode_level(l, w, h, true),
@@ -1059,6 +1058,7 @@ impl Renderer {
 
     /// False when `id` is no texture that can be drawn into.
     pub fn clear_texture(&self, scene: &Scene, id: TextureId, color: wgpu::Color) -> bool {
+        self.invalidate_texture_visibility(scene, id);
         // A view of a whole mip chain is no colour attachment.
         let Some(t) = scene.textures.get(id).filter(|t| {
             t.texture
@@ -1100,7 +1100,7 @@ impl Renderer {
             height: n,
             depth_or_array_layers: 1,
         };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.device.tracked_texture(&wgpu::TextureDescriptor {
             label: Some("upload check"),
             size,
             mip_level_count: 1,
@@ -1191,7 +1191,7 @@ impl Renderer {
             height,
             depth_or_array_layers: 1,
         };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.device.tracked_texture(&wgpu::TextureDescriptor {
             label: Some("render target"),
             size,
             mip_level_count: 1,
@@ -1225,6 +1225,9 @@ impl Renderer {
         lighting: &Lighting,
         aspect: f32,
     ) {
+        if !self.mirror_visibility.requested_texture(scene, id) {
+            self.invalidate_texture_visibility(scene, id);
+        }
         let Some(t) = scene.textures.get(id) else {
             return;
         };
@@ -1249,6 +1252,7 @@ impl Renderer {
 
     /// Replace the pixels of a texture (same size as when created, no mipmaps regenerated).
     pub fn update_texture(&self, scene: &Scene, id: TextureId, img: &omsi_texture::Image) {
+        self.invalidate_texture_visibility(scene, id);
         let Some(gt) = scene.textures.get(id) else {
             return;
         };
@@ -1291,6 +1295,7 @@ impl Renderer {
         img: &omsi_texture::Image,
         [x, y, w, h]: [u32; 4],
     ) {
+        self.invalidate_texture_visibility(scene, id);
         let Some(gt) = scene.textures.get(id) else {
             return;
         };
@@ -1332,6 +1337,7 @@ impl Renderer {
         id: TextureId,
         img: &omsi_texture::Image,
     ) -> bool {
+        self.invalidate_texture_visibility(scene, id);
         let Some(old) = scene.textures.get(id) else {
             return false;
         };
@@ -1391,12 +1397,8 @@ impl Renderer {
             return false;
         };
         use omsi_texture::PixelFormat;
-        let format = match data.format {
-            PixelFormat::Rgba8 => wgpu::TextureFormat::Rgba8UnormSrgb,
-            PixelFormat::Bc1 => wgpu::TextureFormat::Bc1RgbaUnormSrgb,
-            PixelFormat::Bc2 => wgpu::TextureFormat::Bc2RgbaUnormSrgb,
-            PixelFormat::Bc3 => wgpu::TextureFormat::Bc3RgbaUnormSrgb,
-            PixelFormat::Bc7 => wgpu::TextureFormat::Bc7RgbaUnormSrgb,
+        let Some(format) = wgpu_format(data.format) else {
+            return self.replace_texture(scene, id, data);
         };
         let generate = data.format == PixelFormat::Rgba8
             && data.levels.len() == 1
@@ -1415,6 +1417,7 @@ impl Renderer {
         {
             return self.replace_texture(scene, id, data);
         }
+        self.invalidate_texture_visibility(scene, id);
         let (bw, bh) = format.block_dimensions();
         let block = format.block_copy_size(None).unwrap_or(4);
         for (level, bytes) in data.levels.iter().enumerate() {

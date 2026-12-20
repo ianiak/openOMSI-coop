@@ -83,8 +83,10 @@ the page is laid out:
 
 Press **Start the duty**, or **Start driving** for a free drive. In multiplayer the button reads
 **Host and drive** or **Join and drive** (see [Playing together](MULTIPLAYER.md)). With a game
-already running it asks first and then reads **Start another game**. Saved situations can be
-continued, renamed and deleted from the same page.
+already running it asks first and then reads **Start another game**. Saved situations from the
+openOMSI content folder and the original OMSI 2 installation can be continued from the same page.
+Only saves in writable content folders can be renamed or deleted. They must be OMSI `.osn` files
+for an installed map; missing buses or unsupported custom save data cannot be restored.
 
 ## Depot
 
@@ -224,6 +226,33 @@ Press **Save**. The page also shows the content folder (mods), the settings and 
 `Omsi.exe`, or as a folder inside it. Unpacked into the OMSI 2 folder itself, openOMSI keeps its
 own content in an `openOMSI` folder there and never writes to the game's.
 
+### Folders of this copy
+
+Several copies of openOMSI (a test build beside the release, say) share `~/.openomsi` and the
+content folder beside the program unless they are told apart. **Folders of this copy** sets, for
+the copy the launcher belongs to:
+
+| Field | What it is |
+| --- | --- |
+| **Settings folder** | settings, logs, caches, the launcher's choices, controls. Empty: `~/.openomsi` |
+| **Content folder** | mods, saves, screenshots. Empty: the one beside the program |
+
+They are written to `openomsi-folders.cfg` beside the program and apply from the next start. The
+file may be written by hand as well; a relative path is taken from the program's folder, so
+`settings = settings` makes a portable copy:
+
+```text
+settings = settings
+content = D:\openOMSI-test\content
+```
+
+`cache = <folder>` moves only the caches (textures, map pictures, the shader cache: the many
+files that may take gigabytes) out of the settings folder, e.g. off the system drive (the
+**Cache folder** of the Setup page).
+
+`OMSI_USER_DIR`, `OMSI_CONTENT` and `OMSI_CACHE_DIR` win over the file. A game the launcher starts is given the
+launcher's folders, also when the **Game program** is somewhere else.
+
 On a phone: copy the whole OMSI 2 folder into `openOMSI/OMSI 2` in the internal storage (see
 [Android](ANDROID.md)).
 
@@ -278,7 +307,7 @@ lower graphics defaults (2x MSAA, 4x anisotropic, no ambient occlusion, 1024 sha
 | Ray-traced global illumination (`rt_gi`) | experimental, with Real-Time Ray Tracing: light bounced between surfaces | off |
 | Quality preset | Low, Medium, High, Extra, Max, Ultra, or Custom | Medium |
 | Optimise for my PC | measures your next drive and adjusts the graphics | |
-| Anti-aliasing (`msaa`) | Off, 2x, 4x, 8x MSAA | 4x |
+| Anti-aliasing (`msaa`) | Off, 2x, 4x, 8x MSAA | 2x |
 | Upscaling (`upscaler`) | Standard (Catmull-Rom), AMD FSR 1, and DLSS / FSR 3 / MetalFX where available | Standard |
 | NVIDIA DLSS runtime | Windows with RTX: installs NVIDIA's DLLs after you accept their terms | |
 | Upscaling quality (`upscale_quality`) | DLSS / FSR 3 / MetalFX: Native to Ultra performance | Quality |
@@ -291,6 +320,7 @@ lower graphics defaults (2x MSAA, 4x anisotropic, no ambient occlusion, 1024 sha
 | Ambient occlusion (`ssao`) | not in Vanilla | on |
 | Sun shadows (`shadows`) | all graphics modes: the sun's drawn or ray-traced shadows | on |
 | Shadows cast by (`shadow_casters`) | every solid mesh, or only `[shadow]` meshes as OMSI | every solid mesh |
+| Shadow distance (`shadow_distance`) | how far smaller things cast shadows: normal (140 m), far or farthest (up to 700 m) | normal |
 | Detail texturing up close (`detail_textures`) | fine grain on ground and roads | on |
 | Ground bump from texture (`ground_bump`) | Enhanced: fine relief on terrain with no normal map, read from its own texture; road splines need a supplied normal map | off |
 | Brightness (`brightness`) | every map and weather: the world's light, 0–150 % | 100 % |
@@ -303,6 +333,7 @@ lower graphics defaults (2x MSAA, 4x anisotropic, no ambient occlusion, 1024 sha
 | Road glare (`road_glare`) | Enhanced: highlights on roads, 0–200 % | 100 % |
 | Traffic headlight brightness (`traffic_headlights`) | other vehicles' headlamps, 0–200 % | 100 % |
 | Clouds (`clouds`) | | on |
+| Sun glow (`sun_glow`) | Vanilla and Vanilla+: the glow and star round the sun while it is in sight, as in OMSI 2 | on |
 | Cloud quality (`cloud_quality`) | Enhanced: High or Low | High |
 | Street light (`street_light`) | Enhanced: shade and bounced light of a whole street; Auto, On, Off | Off |
 | Light has shadows (`light_shadows`) | Enhanced: Off, Street lamps and vehicles, Every light | Off |
@@ -328,6 +359,7 @@ lower graphics defaults (2x MSAA, 4x anisotropic, no ambient occlusion, 1024 sha
 | V-sync (`vsync`) | | on |
 | Simulation on its own thread (`sim_thread`) | | off |
 | Frame limit (`max_fps`) | screen refresh rate, 30 to 144 fps, Unlimited | screen refresh rate |
+| Minimum frame rate (`min_fps`) | Off, 30, 45, 50, 60 fps: under it the game lowers the costly graphics step by step during the drive (mirrors, light shadows, fog, glow, street light, ambient occlusion, clouds, rain, render scale) and raises them again with room; the saved settings are not changed | Off |
 | Graphics API (`graphics_api`) | Windows: Automatic, Vulkan, DirectX 12, DirectX 11 (through ANGLE), OpenGL; Linux/Android: Automatic, Vulkan, OpenGL; not on a Mac | Automatic |
 
 ### World and memory
@@ -344,6 +376,7 @@ lower graphics defaults (2x MSAA, 4x anisotropic, no ambient occlusion, 1024 sha
 | Shadows in the mirrors (`mirror_shadows`) | | off |
 | Smoke and spray in the mirrors (`mirror_particles`) | | off |
 | Video memory (`video_memory`) | Automatic (nine tenths of the card), or 1 to 16 GB | Automatic |
+| Lower texture quality to save video memory (`texture_vram_saver`) | on: textures turn blurry when the card runs short of memory, which can spare a small card from running out; off: they always keep their full quality | off |
 | Compress textures on loading (`texture_compression`) | | on |
 | DXT/BC textures stay compressed on the GPU (`gpu_texture_compression`) | off: for a driver that mishandles them, at 4–8 times the memory | on |
 
@@ -386,12 +419,13 @@ Column *Game controllers*. **Set up a wheel or pedals** opens Controls → Game 
 | Setting | What it does | Default |
 | --- | --- | --- |
 | Wheel rotation (`wheel_range`) | your wheel's rotation lock to lock, 180–1800° | 900° |
-| Full lock at (`wheel_lock`) | wheel angle for the bus's full lock; OMSI = the whole wheel | OMSI |
+| Full lock at (`wheel_lock`) | wheel angle for the bus's full lock; OMSI = the whole wheel; 1:1 = as far as the cab's steering wheel of each bus turns (`wheel_lock=1`) | OMSI |
 | Cab wheel rotation (`cab_wheel_rotation`) | how far the cab's wheel model turns; Automatic = the bus's own | Automatic |
 | Throttle pedal strength (`pedal_throttle`) | 50–200 % | Normal |
 | Brake pedal strength (`pedal_brake`) | 50–200 % | Normal |
 | H-pattern shifter: return to neutral (`momentary_gears`) | for a shifter with no neutral button | off |
-| Arrow keys switch the cameras with a wheel too (`arrows_switch_cams`) | off: with a wheel the arrows glance | on |
+| Arrow keys switch the cameras with a wheel too (`arrows_switch_cams`) | off: with a wheel the arrows turn the view | off |
+| The arrows’ view stays (`arrow_look_stays`) | when camera switching is off: keep the view instead of returning to the road | on |
 | Keep driving in the background (`ctrl_background`) | controllers work while the window is not in front | off |
 | Gamepad type (`pad_type`) | Automatic, Xbox, PlayStation 4, PlayStation 5 | Automatic |
 | Default gamepad buttons (`pad_buttons`) | indicators, doors, views, gears, menu, pause | on |
@@ -515,7 +549,7 @@ The second column, **Radio stations**, edits your stations (see [Radio](RADIO.md
 | Connection chance (`passenger_transfer_percent`) | 0–100 % | 20 % |
 | Passengers signal approaching buses (`passenger_hailing`) | with natural animations | off |
 | Passengers react to full buses (`passenger_full_bus_reaction`) | | off |
-| Passengers add weight to the bus (`passenger_mass`) | each rider's weight on the bus's physics, see below | off |
+| Passengers add weight to the bus (`passenger_mass`) | each rider's weight on the bus's physics, as in OMSI 2, see below | on |
 | Passenger weight (`passenger_weight_kg`) | for passengers whose `.hum` gives no `[mass]`, 40–120 kg | 75 kg |
 | Short rides stand by a door (`pax_short_rides_stand`) | | off |
 | Arrival announcements at the stop (`auto_announce`) | depot files with two recordings per stop | off |
@@ -536,11 +570,18 @@ the people stay the content's own.
 | Setting | What it does | Default |
 | --- | --- | --- |
 | Random traffic (`ai_unsched_factor`) | 25–200 % | 100 % |
+| Player traffic schedule (`ai_traffic_00`, `ai_traffic_06`, `ai_traffic_09`, `ai_traffic_15`, `ai_traffic_18`) | Five 0–300 % scale points at 00:00, 06:00, 09:00, 15:00 and 18:00; interpolated between times | 100 % each |
 | AI reaction time (`ai_reaction`) | 25–200 % | 100 % |
+| AI horn patience (`ai_honk_factor`) | 25–400 % | 100 % |
 | Timetable vehicles (`ai_max_scheduled`) | All, or at most 10, 25, 50 | All |
 | Parked cars (`ai_max_parked`) | None, Every space, at most 35, 100, 250 | Every space |
 | People at once (`ai_max_humans`) | 50 to 1000 | 200 |
 | Timetable buses ahead of time wait only at timed stops (`ai_wait_timed_stops_only`) | off: an early bus waits at every stop, as in OMSI | off |
+| AI drives through cars parked in its lane (`ai_drive_through_parked`) | on: as in OMSI 2, for maps with cars left in the lane where there is no way round; off: the AI stops behind such a car and goes round it | off |
+
+The time-of-day settings multiply the map's own traffic schedule, so leaving them at 100 %
+preserves each map's existing behavior. The final point at 18:00 transitions to the 00:00 value
+at midnight. The schedule applies to random road traffic, not timetable buses.
 
 With this setting on, an early timetable bus waits only at its first and last stop, railway
 stations and stops with a time of their own.
@@ -555,7 +596,6 @@ OMSI's own options.
 | Collisions with vehicles (`collision_vehicles`) | impacts deform the struck AI vehicle where its model allows | on |
 | Collisions with objects (`collision_objects`) | walls, poles, bridges; off is OMSI's `no_collision` | on |
 | Collisions with people (`collision_pedestrians`) | | on |
-| Realistic road physics (`realistic_road_physics`) | | off |
 | Realistic damage (`realistic_damage`) | dents, scratches, broken glass, an engine that runs worse and smokes; off is as in OMSI 2 | on |
 | Start at the real time (`use_real_time`) | | off |
 | Start on today's date (`use_real_date`) | | off |
@@ -587,6 +627,7 @@ OMSI's own options.
 | Name of the button under the mouse (`tooltips`) | | on |
 | Frame rate in the corner (`show_fps`) | | off |
 | Performance details (`perf_overlay`) | Off, Compact, Detailed | Off |
+| Benchmark recording (`bench_log`) | every 10 s while playing: frame rate, slow frames and where the time went, into `benchmarks/bench-<time>.jsonl` in the settings folder | off |
 | Notes in the top-left corner (`notes`) | and each kind of note | on |
 | Chat in online games (`chat`) | | on |
 | Chat size (`chat_size`) | 50–300 %; `Ctrl+wheel` over the chat too | 100 % |
@@ -617,8 +658,8 @@ started from the command line.
 | Navigator size (`nav_size`) | 60–200 % | 100 % |
 | Corner (`navigator_corner`) | top left, top right, bottom left, bottom right | bottom left |
 
-Bind *Show / hide the route arrows* on the **Controls** page to flip the dynamic arrows without
-opening the Alt menu.
+Bind *Show / hide the route arrows* on the **Controls** page to switch the dynamic and the map-placed
+arrows together without opening the Alt menu, as its **Route arrows** tile does.
 
 ### Updates, privacy and support
 
@@ -657,6 +698,12 @@ and depots are made of, and which buses run on which line.
 Every choice comes from the installed vehicles. Changes are saved beside the map in the content
 folder as the files OMSI reads; the map's own files stay. **Reset the map** deletes your changes.
 
+On a map with scenarios in its `Chrono` folder, a list beside the map chooses what is edited:
+*Every date (the map)*, or one of the scenarios that run on the date chosen on the Drive page.
+A scenario's changes to the cars and depots hold only while it runs (they go into its folder
+below the map's `Chrono` in the content folder, as `ailists_#user.cfg`); line rules hold on every
+date. Reset with a scenario chosen deletes only that scenario's changes.
+
 ## Settings only in the file
 
 These keys of `settings.cfg` have no row on the Settings page. Some are switched in the game's
@@ -671,6 +718,7 @@ menus.
 | `info_bar` | OMSI's information bar (`Shift+Y`), as last left | off |
 | `mouse_steering` | mouse steering as last left (`O`) | off |
 | `milezero` | the MileZero radio card over the navigator | off |
+| `milezero_volume` | how loud the MileZero stream plays, 0 to 1 | 0.8 |
 | `pax_no_ticket` | the fare is paid without a ticket | off |
 | `pax_late_tolerance_min` | minutes late before boarders complain; 0 off; a map's `[pax_late_tolerance_min]` overrides it | 5 |
 | `pax_free_drive` | stops fill in free drive: `auto`, `on`, `off` | `auto` |

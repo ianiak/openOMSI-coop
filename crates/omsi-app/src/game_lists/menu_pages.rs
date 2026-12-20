@@ -5,6 +5,17 @@ use super::*;
 mod vehicle;
 use vehicle::vehicle_pages;
 
+/// macOS only: the fullscreen picture's own render resolution (#4300).
+fn fullscreen_resolution_row(file: &serde_json::Value) -> Option<(String, String)> {
+    select_row(
+        file,
+        "fullscreen_resolution",
+        "Fullscreen resolution",
+        "At once",
+    )
+    .filter(|_| cfg!(target_os = "macos"))
+}
+
 fn plugin_ws_rows(app: &App) -> Vec<(String, String)> {
     let host = |n: usize, name: &str, key: &str| {
         let (val, editing) = match n {
@@ -62,6 +73,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "navigator", "Navigator", "Enables/Disables the Minimap"),
         switch_row(app, "nav_ai", "AI vehicles on the map", "Shows/hides the other (AI) vehicles on the Minimap and the city map"),
         switch_row(app, "nav_ai_cars", "Cars on the map too", "Off: only the traffic's buses and trolleybuses are shown on the maps, not the cars").filter(|_| s.nav_ai),
+        switch_row(app, "nav_ai_all", "Every timetable bus of the map", "On the city map: the timetable's buses and trams all over the map, where the timetable has them. Off: only those on the road near you, as the small map shows them - much lighter on a large map with many timetable buses").filter(|_| s.nav_ai),
         switch_row(app, "nav_surface", "Map surface under the roads", "Shows the map's ground, water, woods, houses and paved surfaces on the Minimap and the city map (and the map's package, when it has one)"),
         switch_row(app, "nav_classic_2d", "Classic 2D navigator", "A lightweight top-down route map with streets and vehicles, without detailed surfaces, buildings or shadows"),
         switch_row(app, "nav_3d", "3D buildings on the map", "The houses stand in 3D with their shadows on the Minimap, and the city map tilts into 3D when zoomed in"),
@@ -72,7 +84,6 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "get_up", "Ability to get up (Ctrl+Shift+G)", "Allows you to get out of the car and explore the world"),
         switch_row(app, "coll_objects", "Collisions with objects", "Enables/disables collisions with objects such as buildings, streetlights, etc."),
         switch_row(app, "coll_vehicles", "Collisions with vehicles", "Enables/Disables Collisions with Other Vehicles"),
-        switch_row(app, "realistic_road", "Realistic road physics", "Tyres that slip, grip and roughness by road surface, wind on the bus; trams and trains: pantograph on the wire, body on its springs; off, vehicles drive as in OMSI 2"),
         switch_row(app, "realistic_damage", "Realistic damage", "Dents round a blow, scratches where the vehicle slid along, windscreens that crack in a web and side windows that crumble and fall out, an engine that runs worse and smokes once hit; off, vehicles take no damage, as in OMSI 2"),
         switch_row(app, "collision_pedestrians", "Collisions with people", "Enables/disables knocking down people"),
         switch_row(app, "timetable_win", "Timetable window (Insert)", "Displays a list of all stops (only when a tour is active)"),
@@ -98,6 +109,11 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         pick("standing_chance", "Standing passengers", "The chance a passenger stands although a seat is free"),
         pick("maintenance", "Maintenance", later),
         pick("ai_unsched_factor", "Random traffic", later),
+        pick("ai_traffic_00", "Traffic at 00:00", later),
+        pick("ai_traffic_06", "Traffic at 06:00", later),
+        pick("ai_traffic_09", "Traffic at 09:00", later),
+        pick("ai_traffic_15", "Traffic at 15:00", later),
+        pick("ai_traffic_18", "Traffic at 18:00", later),
         pick("ai_max_scheduled", "Timetable vehicles", later),
         pick("ai_max_parked", "Parked cars", later),
         pick("ai_max_humans", "People at once", later),
@@ -111,8 +127,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         preset_row(&file, "Quality preset", "Sets the graphics mode and most of the options at once, from Low (Vanilla) to Ultra (Enhanced with everything on)"),
         app.can_optimise().then(|| button("Optimise for my PC", "Start", "Measures while you drive and adjusts the graphics for a smooth frame rate; your settings are saved first", "optimise")),
         omsi_launcher_lib::optimise::backup().is_some().then(|| button("Restore my previous settings", "Restore", "The graphics settings as they were before the last optimisation", "optimise_restore")),
-        // (DLSS, FSR 3 and MetalFX take the place of both)
-        pick("msaa", "Anti-aliasing", later).filter(|_| s.temporal_upscaling().is_none()),
+        pick("msaa", "Anti-aliasing", later).filter(|_| s.temporal_upscaling().is_none()), // (DLSS, FSR 3 and MetalFX take the place of both)
         pick("render_scale", "Render scale", if s.upscaler == "fsr1" { "With FSR 1 it changes at once" } else { later }).filter(|_| s.temporal_upscaling().is_none()),
         pick("anisotropy", "Anisotropic", later),
         switch_row(app, "ray_tracing", "Real-Time Ray Tracing", "Enhanced: the sun's shadows, the ambient occlusion and the reflections traced with hardware ray queries, where the card has them; the heaviest option (takes effect when the game starts the next time)").filter(|_| shown("ray_tracing")),
@@ -120,6 +135,8 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "shadows", "Sun shadows", "All graphics modes: enables/disables the sun's shadows, drawn or ray-traced"),
         pick("shadow_size", "Shadow map", later).filter(|_| s.shadows),
         switch_row(app, "ssao", "Ambient occlusion", later).filter(|_| shown("ssao")),
+        switch_row(app, "ssao_cheap", "Lightweight ambient occlusion (SSAO)", "Takes effect when the game starts the next time").filter(|_| shown("ssao") && s.ssao && !s.ray_tracing()),
+        switch_row(app, "auto_lighten", "Lighten the picture when the card is slow", "On, a card that cannot keep up even at the smallest render scale gets ambient occlusion and frame generation turned off for the drive. Off, your graphics settings stay as set, however low the frame rate"),
         pick("shadow_casters", "Shadows cast by", later).filter(|_| s.shadows),
         switch_row(app, "detail_textures", "Detail texturing up close", "The ground and large walls get fine grain when close").filter(|_| shown("detail_textures")), switch_row(app, "ground_bump", "Ground bump from texture", "Enhanced: terrain with no normal map gets fine relief from its own texture, so a low sun catches the grit in soil and the blades in grass").filter(|_| shown("ground_bump")),
         slider_row(app, "brightness", "Brightness", "All graphics modes: how bright the world's light is, whatever the map and the weather; 100 % keeps the original look", &|v| format!("{:.0} %", v * 100.0)),
@@ -130,16 +147,19 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         slider_row(app, "road_glare", "Road glare", "Enhanced: highlights of the sun, the headlights and the street lamps on roads and ground; 100% keeps the original appearance.", &pct).filter(|_| shown("road_glare")),
         slider_row(app, "traffic_headlights", "Traffic headlight brightness", "All graphics modes: other vehicles' white headlamp glow and road illumination, not the player bus or street lights", &pct).filter(|_| shown("traffic_headlights")),
         switch_row(app, "clouds", "Clouds", later),
+        switch_row(app, "metar_sun_sync", "Sync sunrise and sunset with METAR", "Sync sunrise and sunset with METAR").filter(|_| app.net.lan.is_none()),
+        switch_row(app, "sun_glow", "Sun glow", "Vanilla and Vanilla+: the glow and the star round the sun while it is in sight, as in OMSI 2").filter(|_| shown("sun_glow")),
         pick("cloud_quality", "Cloud quality", "Enhanced: the volumetric clouds marched in fewer steps - faster, a little grainier").filter(|_| shown("cloud_quality") && app.settings.clouds),
         pick("street_light", "Street light", "Enhanced: shade over a whole street and light bounced between surfaces; Auto turns it off on a small or shared graphics chip (about half a millisecond a frame)").filter(|_| shown("street_light")),
         pick("light_shadows", "Light has shadows", "Enhanced: which lights cast shadows - the street lamps and the vehicles' headlamps, or every light: spots along their own axis and the lamps that shine every way in cube maps. Cached maps, a few passes a frame").filter(|_| shown("light_shadows")),
         switch_row(app, "cloud_shadows", "Cloud shadows and light shafts", "Enhanced: the clouds' shadow moving over the land and the sun's shafts through the gaps of a broken sky").filter(|_| shown("cloud_shadows")), switch_row(app, "light_glow", "Glow of lights", "Enhanced: the glare round bright lights and the lamps' halo in the night air").filter(|_| shown("light_glow")), switch_row(app, "volumetric_fog", "Volumetric fog", "Enhanced: fog you can see the light in - the sun's shafts, drifting banks of mist, the clouds' shadows in the air").filter(|_| shown("volumetric_fog")),
         pick("rain_quality", "Rain quality", "Lower is faster: the drops on the glass painted less often, less spray and fewer streaks; Low shows OMSI 2's own rain on the glass (from the next bus loaded)"),
+        switch_row(app, "tyre_dust", "Tyre dust", "Off by default, as in OMSI 2; on, wheels on dirt, grass or gravel throw dry dust when the road is dry and the rain quality is above Low"),
         pick("vehicle_smoke", "Vehicle smoke", "Controls the vehicles' smoke particles, not scenery effects or glowing particles."),
         pick("puddles", if shown("ray_tracing") { "Real-Time Reflections" } else { "Puddles" }, "The wet roads' reflections in the rain: Low only near the bus and in fewer rays, much cheaper; Off none (the reflections on paint and glass stay)").filter(|_| app.settings.reflections > 0.0),
         switch_row(app, "rain_lights", "Lights on in a downpour", "By day in a heavy rain some of the houses' windows are lit, as it gets dark enough to switch the light on"),
         switch_row(app, "window_frost", "Frosted windows", "In freezing weather the bus's panes grow a white film where the rain drops would be; a warm cabin and the defroster clear it again"),
-        switch_row(app, "windy_trees", "Windy trees", "The trees' leaves bend and sway in the wind and its gusts; with no wind they stand still"), switch_row(app, "detailed_trees", "Detailed trees", "Close up, the trees' leaf pictures no longer show as streaks seen from the side, and their crowns get shade; costs a little graphics time"),
+        switch_row(app, "windy_trees", "Windy trees", "The trees' leaves bend and sway in the wind and its gusts; with no wind they stand still"), switch_row(app, "stars_twinkle", "Twinkling stars", "On clear dark nights the stars twinkle and now and then a shooting star crosses the sky (Enhanced graphics)"), switch_row(app, "detailed_trees", "Detailed trees", "Close up, the trees' leaf pictures no longer show as streaks seen from the side, and their crowns get shade; costs a little graphics time"),
         switch_row(app, "road_snow", "Built-up snow on roads and roofs", "While it snows, snow builds up on the roads and on the vehicles' roofs, with ruts and tyre tracks, and thaws again; off: the weather's own snow on road, as in OMSI 2").filter(|_| shown("road_snow")),
         switch_row(app, "procedural_dirt", "Road dirt on the vehicles", "The vehicles gather road dirt where it lands - spray behind the wheels and on the lower sides on wet roads, film on the back, dust when dry, slush in winter - and the rain washes it; off: the bus's own dirt, as in OMSI 2").filter(|_| shown("procedural_dirt")),
     ]
@@ -154,6 +174,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
             "Fullscreen",
             "Switches the window between windowed and fullscreen",
         ),
+        fullscreen_resolution_row(&file),
         pick("resolution", "Window size", later),
         hud_safe_area_row(app),
         switch_row(
@@ -170,8 +191,10 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
     let display: Vec<(String, String)> = display.into_iter().chain([
         switch_row(app, "vsync", "V-sync", "Waits for the screen's refresh"),
         pick("max_fps", "Frame limit", "Frames a second at most"),
+        pick("min_fps", "Minimum frame rate", "Below it, the game lowers the costly graphics for the drive, then raises them again when there is room. Your saved settings stay as they are"),
         switch_row(app, "fps", "Frame rate", "Show the frames per second in the top right corner"),
         pick("perf_overlay", "Performance details", "Where each frame's time goes, how busy the processor is and what slows the game down, with live graphs"),
+        switch_row(app, "bench_log", "Benchmark recording", "While you play, every ten seconds the frame rate, the slow frames and where the time went are saved to the benchmarks folder in the settings folder"),
         switch_row(app, "sim_thread", "Simulation on its own thread", "The AI traffic, the people and the scenery scripts run beside the drawing, on another processor core (the AI cars one frame later); from the next start"),
         pick("view_distance", "View distance", later),
         pick("max_obj_dist", "Object distance", later),
@@ -182,32 +205,16 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "mirror_shadows", "Shadows in the mirrors", "The mirrors show the sun's shadows (they look up the picture's shadow maps; no pass of their own)"),
         switch_row(app, "mirror_particles", "Smoke and spray in the mirrors", "The mirrors show exhaust and the spray of the wheels, as OMSI 2 does without its \"No PS in reflections\""),
         switch_row(app, "mirror_hud_every_frame", "Mirror panels every frame", "The mirror panels in the cab (Ctrl+M) are drawn every frame, as in ETS2, instead of taking turns with the other mirrors"),
+        switch_row(app, "mirror_hud_blinkers", "Mirror panels with the indicators", "The mirror panels in the cab (Ctrl+M) appear only while an indicator flashes: the left one shows the left mirror, the right one the right mirror, the hazard lights all of them"),
         pick("video_memory", "Video memory", later),
+        switch_row(app, "texture_vram_saver", "Lower texture quality to save video memory", "On: when the graphics card runs short of memory, textures are made blurrier to make room. Turning it on can avoid running out of video memory on small graphics cards, at the cost of blurry textures. Off: textures always keep their full quality."),
         switch_row(app, "texture_compression", "Compress textures on loading", later),
+        switch_row(app, "gpu_texture_compression", "GPU texture compression (BC/ASTC/ETC2)", "Takes effect when the game starts the next time"),
         (!omsi_launcher_lib::graphics_profiles().is_empty()).then(|| opens("Load graphics profile", "Applies a graphics profile saved in the launcher", "gfxprofile")),
     ])
         .flatten()
         .collect();
-    let sound: Vec<(String, String)> = vec![
-        slider_row(app, "volume", "Volume", "Set how loud the game should be", &pct),
-        slider_row(app, "vol_ai", "Traffic", "How loud the other vehicles are", &pct),
-        switch_row(app, "ambient", "Ambience", "The place, the weather, the birds of the season and the town's life, from real recordings"),
-        slider_row(app, "vol_ambient", "Ambience volume", "How loud the ambience is", &pct),
-        slider_row(app, "vol_scenery", "Surroundings", "How loud the sounds of the scenery are", &pct),
-        slider_row(app, "vol_traction", "Traction", "How loud the motor of the bus you drive is (trams and trolleybuses too)", &pct),
-        switch_row(app, "doppler", "Doppler effect", "Approaching sounds higher, receding ones lower"),
-        switch_row(app, "audio_surround", "5.1 sound (five speakers)", "On a 5.1 system each sound comes from the speakers where it is: a door from the side it opens on, the engine from behind the cab. Two speakers only: off"),
-        pick("pax_voices", "Passenger voices", "What passengers say"),
-        switch_row(app, "voice_enabled", "Voice chat in multiplayer", "Hold the nearby (V) or radio (B) key to talk. The microphone is used only while a key is held; nothing is recorded"),
-        switch_row(app, "voice_all_off", "Everybody else's voice chat off", "Single players are muted in the player list"),
-        switch_row(app, "voice_talker_list", "Show who is talking", "A line for each player you hear"),
-        slider_row(app, "voice_volume", "Voices: volume", "How loud the other players' voices are", &pct),
-        slider_row(app, "voice_mic_gain", "Microphone gain", "How much your microphone is amplified", &pct),
-    ]
-        .into_iter()
-        .chain(crate::radio::option_rows(app, &pct))
-        .flatten()
-        .collect();
+    let sound = sound_rows(app, &file);
     let mut camera: Vec<(String, String)> = vec![
         switch_row(app, "head", "Head movement", "The view moves with the vehicle's acceleration"),
         switch_row(app, "cam_smooth", "Smooth viewpoint changes", "Enables a smooth transition between camera perspectives"),
@@ -218,6 +225,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         slider_row(app, "head_idle", "Head sway at a standstill", "How much the view sways on its own when nothing is done to it - a head at rest is never quite still, most of it seen while the bus waits at a stop", &|v| if v <= 0.0 { "Off".to_string() } else { format!("{:.0}%", v * 100.0) }),
         slider_row(app, "head_idle_pace", "Sway pace", "How fast that sway moves (100% is the pace it is designed at)", &|v| format!("{:.0}%", v * 100.0)),
         switch_row(app, "hands_in_cab", "Driver's hands in the cab view", "Shows the driver's hand on the steering wheel (Cockpit only)"),
+        switch_row(app, "body_in_cab", "Driver's body in the cab view", "Shows the driver's body below you in the driver's view, only the head hidden; the interior mirror then shows him without his head"),
         switch_row(app, "driver_like_omsi", "Driver sits as in OMSI 2", "The driver sits back on the seat with his hands off the wheel, as in OMSI 2, instead of leaning forward to hold it"),
         switch_row(app, "driver", "Driver at the wheel (outside views)", "Shows the driver in the outside views and in the mirrors"),
     ]
@@ -241,6 +249,7 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         ])
         .flatten()
         .collect();
+    camera.extend(touch_camera_rows(app));
     camera.push(button(
         "Reset the seat position",
         "Reset",
@@ -301,11 +310,13 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "steering_linear", "Steering linearity (keys at OMSI's steady pace)", "Keyboard steering at OMSI's steady pace"),
         switch_row(app, "old_steering", "Old Steering (the wheel stays, turn it back yourself)", "The wheel stays where the keys left it"),
         switch_row(app, "red_steer_spd", "Dynamic steering (slower keys at speed, OMSI's redSteerSpd)", "The steering keys act slower at speed"),
+        (crate::platform::MOBILE || app.input.touch.enabled).then(|| switch_row(app, "touch_steer_calm", "Calmer screen wheel at speed", "The screen wheel and tilt steering turn the bus less the faster it goes")).flatten(),
         switch_row(app, "ff", "Force feedback and vibration", "Enable force feedback for the steering wheel and vibration for controllers"),
         switch_row(app, "ff_invert", "Invert force feedback by default", "For wheels without a saved direction"),
         slider_row(app, "wheel_range", "Wheel rotation", "The steering wheel's own rotation, lock to lock", &|v| format!("{v:.0}°")),
-        slider_row(app, "wheel_lock", "Full lock at", "How far the wheel turns for the vehicle's full lock", &|v| if v < 45.0 { "OMSI".to_string() } else { format!("{v:.0}°") }),
+        slider_row(app, "wheel_lock", "Full lock at", "How far the wheel turns for the vehicle's full lock", &crate::game_lists::wheel_lock_label),
         slider_row(app, "cab_wheel_rotation", "Cab wheel rotation", "How far the steering wheel in the cab turns, lock to lock; 0 = as the bus's own model (Automatic). Set it to your wheel's rotation so both turn alike.", &|v| if v < 90.0 { omsi_ui::tr("Automatic").into_owned() } else { format!("{v:.0}°") }),
+        slider_row(app, "cab_wheel_shake", "Cab wheel shake", "How much the steering wheel in the cab shakes with the road's jolts and the bus's own shaking - what a force feedback wheel would let you feel, for steering with the mouse, the keys or a wheel without a motor", &|v| if v <= 0.0 { omsi_ui::tr("Off").into_owned() } else { format!("{:.0}%", v * 100.0) }),
         slider_row(app, "pedal_t", "Throttle pedal strength", "Adjust how strongly pedal input affects the throttle", &|v| format!("x{v}")),
         slider_row(app, "pedal_b", "Brake pedal strength", "Adjust how strongly pedal input affects the brake", &|v| format!("x{v}")),
         switch_row(app, "blinker_cancel", "Indicators cancel themselves", "The bus's script turns the indicator off after a turn; off: it stays on until you turn it off"),
@@ -333,9 +344,11 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
         switch_row(app, "notes_script", "Notes: the bus's own messages", "What the bus's scripts write on the screen, the announcements among them").filter(|_| s.notes),
         switch_row(app, "notes_trip", "Notes: the end of a trip", "The trip's end and the next one").filter(|_| s.notes),
         switch_row(app, "notes_tickets", "Notes: tickets and change", "What a passenger asks for, what they paid and the change due").filter(|_| s.notes),
+        switch_row(app, "notes_tickets_right", "Notes: tickets and change on the right", "Keep the ticket and change note in a panel on the right, for head tracking (TrackIR)").filter(|_| s.notes && s.notes_tickets),
         switch_row(app, "chat", "Chat in online games", "Shows the chat of a LAN session"),
         slider_row(app, "chat_size", "Chat size", "The chat's texts on top of the interface size (also Ctrl + the mouse wheel over the chat)", &pct),
         switch_row(app, "name_tags", "Other players' names above their buses", "Shows the names of the other players"),
+        switch_row(app, "share_my_bus", "Share my bus with other players", "Players on the server see your bus as it is: its files go to the server, which passes them on. A bus with protected (payware) models, or whose author put a noshare file in its folder, is never sent"),
         Some(button("Remote cockpit", "Open", &app.remote_description(), "remote_panel")),
         Some(opens("Reset all settings...", "Everything but the language, the key bindings and the game folder goes back to how it came", "reset")),
     ]
@@ -405,21 +418,12 @@ pub(super) fn options_pages(app: &App) -> Vec<Page> {
     pages
 }
 
-/// Append actions after sliders so their presence does not change other option tabs.
+/// Splice the upscaler and motion-blur rows in. (Edits confirm via the Resume popup.)
 fn add_graphics_action_rows(
     app: &App,
     file: &serde_json::Value,
     graphics: &mut Vec<(String, String)>,
 ) {
-    if app.menus.graphics_before.is_some() {
-        graphics.push(button("Apply graphics changes...", "Confirm", "Apply compatible graphics options in-game. Renderer mode and device formats require restart.", "graphics_apply"));
-        graphics.push(button(
-            "Discard graphics changes",
-            "Revert",
-            "Restore the graphics settings from before editing.",
-            "graphics_discard",
-        ));
-    }
     let at = graphics
         .iter()
         .position(|r| r.1 == "sel render_scale")
@@ -433,6 +437,34 @@ fn add_graphics_action_rows(
         .position(|r| r.1 == "brightness")
         .map_or(graphics.len(), |k| k + 1);
     graphics.splice(at..at, motion_blur_rows(app));
+}
+
+/// The Sound page: the volumes, the voices and the bus radio.
+fn sound_rows(app: &App, file: &serde_json::Value) -> Vec<(String, String)> {
+    let pct = |v: f32| format!("{:.0} %", v * 100.0);
+    vec![
+        slider_row(app, "volume", "Volume", "Set how loud the game should be", &pct),
+        slider_row(app, "vol_own_bus", "Own bus", "How loud the bus you drive is: its engine, its drivetrain and its interior", &pct),
+        slider_row(app, "vol_radio", "Radio", "How loud the bus radio is, whatever the own bus slider says", &pct),
+        slider_row(app, "vol_ai", "Traffic", "How loud the other vehicles are", &pct),
+        switch_row(app, "ambient", "Ambience", "The place, the weather, the birds of the season and the town's life, from real recordings"),
+        slider_row(app, "vol_ambient", "Ambience volume", "How loud the ambience is", &pct),
+        slider_row(app, "vol_scenery", "Surroundings", "How loud the sounds of the scenery are", &pct),
+        slider_row(app, "vol_traction", "Traction", "How loud the motor of the bus you drive is (trams and trolleybuses too)", &pct),
+        slider_row(app, "vol_announce", "Announcements", "How loud the stop announcements of the bus you drive are", &pct),
+        switch_row(app, "doppler", "Doppler effect", "Approaching sounds higher, receding ones lower"),
+        switch_row(app, "audio_surround", "5.1 sound (five speakers)", "On a 5.1 system each sound comes from the speakers where it is: a door from the side it opens on, the engine from behind the cab. Two speakers only: off"),
+        select_row(file, "pax_voices", "Passenger voices", "What passengers say"),
+        switch_row(app, "voice_enabled", "Voice chat in multiplayer", "Hold the nearby (V) or radio (B) key to talk. The microphone is used only while a key is held; nothing is recorded"),
+        switch_row(app, "voice_all_off", "Everybody else's voice chat off", "Single players are muted in the player list"),
+        switch_row(app, "voice_talker_list", "Show who is talking", "A line for each player you hear"),
+        slider_row(app, "voice_volume", "Voices: volume", "How loud the other players' voices are", &pct),
+        slider_row(app, "voice_mic_gain", "Microphone gain", "How much your microphone is amplified", &pct),
+    ]
+        .into_iter()
+        .chain(crate::radio::option_rows(app, &pct))
+        .flatten()
+        .collect()
 }
 
 /// The driving motion blur's switch and, while it is on, its strength (#3743).
@@ -476,11 +508,6 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
     let mut tools: Vec<(String, String)> = Vec::new();
     if !client {
         let t = app.clock.time;
-        let now = format!(
-            "{:02}:{:02}",
-            ((t / 3600.0) as i64).rem_euclid(24),
-            ((t / 60.0) as i64) % 60
-        );
         time.extend(switch_row(
             app,
             "time_sync",
@@ -490,10 +517,9 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
         if app.real_time_locked() {
             let (d, m) = app.clock.day_month();
             let text = format!(
-                "{:04}-{m:02}-{d:02}  {}:{:02}",
+                "{:04}-{m:02}-{d:02}  {}",
                 app.clock.year,
-                now,
-                (t as i64) % 60
+                crate::units::ClockFormat::now().time(t, true)
             );
             time.push((
                 row(
@@ -511,7 +537,7 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
                 Some(d) => {
                     let mut c: Vec<char> = d.chars().collect();
                     c.resize(6, '_');
-                    let typed = format!("{}{}:{}{}:{}{}", c[0], c[1], c[2], c[3], c[4], c[5]);
+                    let typed = format!("{}{}:{}{}:{}{} (24h)", c[0], c[1], c[2], c[3], c[4], c[5]);
                     time.push((
                         row(
                             "Exact time",
@@ -524,7 +550,7 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
                     ));
                 }
                 None => {
-                    let secs = format!("{}:{:02}", now, (t as i64) % 60);
+                    let secs = crate::units::ClockFormat::now().time(t, true);
                     time.push((
                         row(
                             "Exact time",
@@ -542,7 +568,7 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
                 "hour",
                 "Hour",
                 "Set the hour of the day directly",
-                &|v| format!("{:02}", v as i64),
+                &|v| crate::units::ClockFormat::now().time(v as f64 * 3600.0, false),
             ));
             time.extend(slider_row(
                 app,
@@ -557,6 +583,8 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
                 ("Clock -1 hour", "-1 h", -3600),
                 ("Clock -10 minutes", "-10 min", -600),
                 ("Clock -1 minute", "-1 min", -60),
+                ("Clock -1 second", "-1 s", -1),
+                ("Clock +1 second", "+1 s", 1),
                 ("Clock +1 minute", "+1 min", 60),
                 ("Clock +10 minutes", "+10 min", 600),
                 ("Clock +1 hour", "+1 h", 3600),
@@ -568,15 +596,15 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
                     &format!("clock_shift {secs}"),
                 ));
             }
-            for (name, hm, secs) in [
-                ("Morning", "06:00", 6 * 3600),
-                ("Noon", "12:00", 12 * 3600),
-                ("Evening", "18:00", 18 * 3600),
-                ("Night", "23:00", 23 * 3600),
+            for (name, secs) in [
+                ("Morning", 6 * 3600),
+                ("Noon", 12 * 3600),
+                ("Evening", 18 * 3600),
+                ("Night", 23 * 3600),
             ] {
                 time.push(button(
                     name,
-                    hm,
+                    &crate::units::ClockFormat::now().time(secs as f64, false),
                     "Jump to this time of day.",
                     &format!("clock_set {secs}"),
                 ));
@@ -643,6 +671,14 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
             "METAR sync",
             "The weather follows the real METAR report",
         ));
+        if app.net.lan.is_none() {
+            weather.extend(switch_row(
+                app,
+                "metar_sun_sync",
+                "Sync sunrise and sunset with METAR",
+                "Sync sunrise and sunset with METAR",
+            ));
+        }
         let src = if app.settings.metar_station.is_empty() {
             format!("{} ({})", app.metar_station(), omsi_ui::tr("automatic"))
         } else {
@@ -831,7 +867,11 @@ pub(super) fn world_pages(app: &App) -> Vec<Page> {
             weather.retain(|r| {
                 matches!(
                     r.1.as_str(),
-                    "metar_sync" | "metar_src" | "metar_icao_edit" | "metar_refresh"
+                    "metar_sync"
+                        | "metar_sun_sync"
+                        | "metar_src"
+                        | "metar_icao_edit"
+                        | "metar_refresh"
                 )
             });
             climate.clear();
@@ -927,6 +967,8 @@ fn shown_in_mode(mode: &str, key: &str) -> bool {
         "street_light" | "road_glare" => matches!(mode, "enhanced" | "enhanced_plus"),
         // (the traced global illumination needs the ray tracing on)
         "rt_gi" => mode == "enhanced_plus",
+        // (OMSI 2's own; the Enhanced sky has a sun of its own)
+        "sun_glow" => !matches!(mode, "enhanced" | "enhanced_plus"),
         "ray_tracing" | "light_shadows" | "cloud_shadows" | "light_glow" | "volumetric_fog" => {
             matches!(mode, "enhanced" | "enhanced_plus")
         }
@@ -1235,4 +1277,28 @@ fn triple_rows(app: &App) -> Vec<Option<(String, String)>> {
             &|v| format!("{v:.0} mm"),
         ),
     ]
+}
+
+fn touch_camera_rows(app: &App) -> Vec<(String, String)> {
+    if !crate::platform::MOBILE && !app.input.touch.enabled {
+        return Vec::new();
+    }
+    [
+        switch_row(
+            app,
+            "touch_camera_drag",
+            "Drag to turn the mobile camera",
+            "",
+        ),
+        switch_row(app, "touch_camera_arrows", "Mobile camera arrows", ""),
+        switch_row(
+            app,
+            "touch_camera_return",
+            "Return camera when releasing an arrow",
+            "",
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }

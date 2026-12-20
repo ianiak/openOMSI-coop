@@ -311,6 +311,7 @@ fn check_rain_eye(
         projection: Some(projection),
         second_eye,
         main_view: false,
+        cull_candidates: None,
     };
     let mut frame = s
         .renderer
@@ -336,7 +337,7 @@ fn check_rain_eye(
         .device
         .create_command_encoder(&Default::default());
     s.renderer
-        .encode_rain_film(&mut encoder, &s.scene, &frame, &plan.rain_batches, false);
+        .encode_rain_film(&mut encoder, &s.scene, &frame, &plan, false);
     s.renderer.queue.submit([encoder.finish()]);
     s.renderer
         .device

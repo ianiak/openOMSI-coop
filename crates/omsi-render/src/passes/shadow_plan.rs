@@ -11,6 +11,10 @@ fn traced_away_from_maps(rt_frame: bool, moon_shadows: bool, mirror_shadow_maps:
     rt_frame && !moon_shadows && !mirror_shadow_maps
 }
 
+fn precipitation_roof_needed(raining: bool, snowing: bool) -> bool {
+    raining || snowing
+}
+
 /// The shadow cascades of a frame (see `Renderer::plan_shadow_cache`).
 pub(crate) struct ShadowPlan {
     pub moon_shadows: bool,
@@ -33,6 +37,11 @@ pub(crate) struct ShadowPlan {
 /// texels while the camera moves. (The close cascade's map is smaller than the shadow setting
 /// above 2048, `SHADOW_CLOSE_MAX`: snapped to the setting's texels, it had moved by half or a
 /// quarter of its own texel, and every shadow edge round the bus trembled as the camera moved.)
+/// The smallest caster of the far cascade for the `distant_shadows` option (#3053).
+fn far_min_radius(distant_shadows: u8) -> f32 {
+    crate::SHADOW_FAR_MIN_RADIUS[usize::from(distant_shadows.min(2))]
+}
+
 pub(crate) fn cascade_matrix(sun: Vec3, cam_rel: Vec3, range: f32, texels: u32) -> Mat4 {
     let texel = range * 2.0 / texels.max(1) as f32;
     let up = if sun.z.abs() > 0.95 { Vec3::Y } else { Vec3::Z };
@@ -244,7 +253,9 @@ impl Renderer {
                 .main_pass(f.enhanced, f.reflection_frame, f.eye_color)
                 .snow_pipeline
                 .is_some();
-        let precip = ((raining || snowing)
+        // Preserve roof occlusion even at Low: quality changes particle density,
+        // not whether precipitation passes through solid shelter.
+        let precip = (precipitation_roof_needed(raining, snowing)
             && f.with_overlays
             && projection.is_none()
             && f.exclude_texture.is_none()
@@ -324,7 +335,11 @@ impl Renderer {
         ];
         let boxes = [
             (SHADOW_RANGE, light_view_proj, 0.4f32),
-            (SHADOW_RANGE_FAR, light_view_proj_far, 6.0),
+            (
+                SHADOW_RANGE_FAR,
+                light_view_proj_far,
+                far_min_radius(self.options.distant_shadows),
+            ),
             (SHADOW_RANGE_CLOSE, light_view_proj_close, 0.1),
         ];
         // (the precipitation's roof map: what stands over the ground round the camera)
@@ -655,6 +670,14 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precipitation_needs_roof_occlusion_for_rain_and_snow() {
+        for (raining, snowing) in [(true, false), (false, true), (true, true)] {
+            assert!(precipitation_roof_needed(raining, snowing));
+        }
+        assert!(!precipitation_roof_needed(false, false));
+    }
 
     /// The near cascade every other frame, the far one every fourth, never together.
     #[test]

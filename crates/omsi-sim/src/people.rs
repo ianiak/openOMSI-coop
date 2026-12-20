@@ -99,8 +99,10 @@ pub mod pax_task;
 pub mod pax_driver;
 #[rustfmt::skip]
 pub mod runners;
+pub mod door_complaints;
 #[rustfmt::skip]
 pub mod ticket_hook;
+pub(crate) mod ticket_inspection;
 // What the renderer has to follow, the money on the desk and what the people need of the map.
 #[rustfmt::skip]
 pub mod bodies;
@@ -110,6 +112,7 @@ pub mod entry_doors;
 pub mod pose_facts;
 #[rustfmt::skip]
 pub mod money;
+pub mod make_room;
 #[rustfmt::skip]
 pub mod coop_br;
 #[rustfmt::skip]
@@ -135,6 +138,8 @@ mod desk_ticket_tests;
 #[rustfmt::skip]
 mod destination_tests;
 #[cfg(test)]
+mod make_room_tests;
+#[cfg(test)]
 #[rustfmt::skip]
 mod entry_doors_tests;
 #[cfg(test)]
@@ -153,6 +158,12 @@ mod free_drive_tests;
 #[cfg(test)]
 #[rustfmt::skip]
 mod board_when_stopped_tests;
+#[cfg(test)]
+mod door_complaints_tests;
+#[cfg(test)]
+mod restored_riders_tests;
+#[cfg(test)]
+mod runner_thanks_tests;
 
 use avatar::*;
 use cabin::*;

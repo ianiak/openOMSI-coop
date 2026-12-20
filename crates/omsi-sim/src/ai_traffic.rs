@@ -21,11 +21,14 @@ pub mod control;
 pub mod deadlock;
 pub mod density;
 pub mod dormant;
+pub mod double_park;
 pub mod emergency;
 #[cfg(test)]
 mod emergency_tests;
 pub mod fixed_step;
 pub mod foot_grid;
+#[cfg(test)]
+mod give_way_tests;
 pub mod horn;
 #[cfg(test)]
 mod junction_tests;
@@ -33,10 +36,14 @@ pub mod junctions;
 pub mod lateral;
 #[cfg(test)]
 mod lateral_tests;
+pub mod laws;
 pub mod light_paths;
 pub mod lights;
 #[cfg(test)]
 mod livery_tests;
+pub mod manners;
+#[cfg(test)]
+mod manners_tests;
 pub mod mirror;
 pub mod model;
 pub mod obstacles;
@@ -59,6 +66,7 @@ pub mod stats;
 #[cfg(test)]
 mod tests;
 pub mod tick;
+pub mod trolley_route;
 pub mod viewer;
 pub mod waving;
 
@@ -93,6 +101,9 @@ use viewer::*;
 /// bus's textures the first time it appears, which used to cost a frame of 100-200 ms
 /// each and a minute of stutter after loading Spandau.
 pub const AI_SCHEMES: usize = 4;
+
+/// The street population's neighbourhood radius at the default target (m).
+pub const BASE_SPAWN_RADIUS: f64 = 400.0;
 
 fn spread_schemes(n: usize, h: u64) -> Vec<usize> {
     let gcd = |mut a: usize, mut b: usize| {
@@ -133,6 +144,9 @@ pub struct TrafficSim {
     /// of a stop changes to a free neighbouring lane at once, instead of stopping and
     /// letting the bus out (OMSI's behaviour). Off by default.
     pub yield_out_lane_change: bool,
+    /// The rules of the map's country that OMSI's traffic does not keep
+    /// (`[openomsi_traffic]`); none by default.
+    pub laws: laws::TrafficLaws,
     /// Tiles whose lanes the network has (lanes stay once they are in).
     pub lane_tiles: hashbrown::HashSet<(i32, i32)>,
     /// Counts the times tiles brought their lanes: whoever resolved something against the
@@ -145,6 +159,9 @@ pub struct TrafficSim {
     pub groups: Vec<omsi_map::ailists::UnschedGroup>,
     /// The map has an `unsched_trafficdens.txt` (else the global.cfg curve applies).
     pub group_curves: bool,
+    /// Each group's curves by day of the week and holidays (`extended_trafficdens.txt`,
+    /// #2206), by its place in `groups`; empty without the file.
+    pub extended: Vec<Option<omsi_map::extended_dens::DensityGroup>>,
     /// Each group's place in `unsched_vehgroups.txt`, the number a path's `[rule]
     /// trafficdensity` names it by (None: the map has no such file, and every group drives
     /// wherever the lane's density lets traffic).
@@ -154,6 +171,7 @@ pub struct TrafficSim {
     /// the second, and so on. It applies on the paths without a rule for the group.
     pub uvg_defaults: Arc<Vec<i32>>,
     pub cars: Vec<AiCar>,
+    pub trolley_wires: Option<Arc<omsi_trolley::WireNet>>,
     /// The random cars out of range (see `DormantCar`).
     pub dormant: Vec<DormantCar>,
     /// `time` when the dormant cars last moved on.
@@ -199,6 +217,9 @@ pub struct TrafficSim {
     pub time_scale: f64,
     /// Day of the week (0 Monday … 6 Sunday) for the traffic density curves.
     pub weekday: i32,
+    /// Today is a public holiday, and in the school holidays (the map's `Holidays.txt`), for
+    /// the curves of `extended`.
+    pub holidays: (bool, bool),
     /// Street lights on → AI vehicles switch their lights on.
     pub night: bool,
     /// The light of the day, for the cars' `Envir_Brightness` (see `sync`).
@@ -216,20 +237,31 @@ pub struct TrafficSim {
     pub first_passer: Option<(u64, f32)>,
     /// `[trafficdensity_road]` curve of the map: (hour, factor).
     pub density_curve: Vec<(f32, f32)>,
+    /// The player's multiplier over the map's traffic curve, with both endpoints at midnight.
+    /// Empty means the neutral factor of 1.
+    pub player_density_curve: Vec<(f32, f32)>,
     /// The options' `[AIUnschedFactor]`: the share of the random traffic.
     pub unsched_factor: f32,
     /// The options' `[AIMaxCountScheduled]` (0 = no limit).
     pub max_scheduled: u32,
-    /// The `ai_wait_timed_stops_only` setting (off by default): an early timetable bus waits
-    /// for its departure only at the stops the timetable times itself
-    /// (`bus_service::BusService::waits_here`). Off, it waits at every stop it serves, as in
-    /// Omsi.exe, where the 20 s check (0x7d9bdc) runs against every station's time, the ones
-    /// shared out by distance too (0x616afc -> 0x73b474).
-    pub timed_waits_only: bool,
+    /// Where an early timetable bus waits for its departure: the `ai_wait_timed_stops_only`
+    /// setting (`timed_only`, off by default: at every stop it serves, as Omsi.exe, where the
+    /// 20 s check 0x7d9bdc runs against every station's time) and the `ai_never_wait_early`
+    /// setting (`never`, #4557: at none on its way). See `bus_service::EarlyWaits`.
+    pub early_waits: bus_service::EarlyWaits,
+    /// The `ai_queue_styles` setting (#4680): each timetable bus driver waits for the berth
+    /// as long as their patience (`bus_service::queue_patience`), then serves the stop from
+    /// the queue. Off: as before, only right behind the bus at the berth or when the berth
+    /// is taken for long.
+    pub queue_styles: bool,
     /// The `ai_reaction` setting: a factor on every AI driver's reaction time (1.0: as
     /// `model::personality` draws it, about 0.8 s). Below 1.0 a queue pulls away closer
     /// together; `model::scale_reaction` keeps it from going under `PULL_OUT_WAIT`.
     pub reaction_factor: f32,
+    /// The `ai_honk_factor` setting: a factor on the time a driver waits before he honks at
+    /// somebody who just stands in front of him, and between his later honks. 1.0 keeps the
+    /// drawn 20-45 s (15-30 s between repeats), a factor below 1.0 makes traffic honk sooner.
+    pub honk_factor: f32,
     /// `--no-timetable-buses`: the timetable runs for the player's duty, but puts no AI
     /// bus on the road (#1762).
     pub no_timetable_buses: bool,
@@ -285,6 +317,9 @@ pub struct TrafficSim {
     /// The player's tram or train on the rails, set before each `tick`: it asks the lights on
     /// the track ahead as an AI one does (they stayed red for the player).
     pub player_rail: Option<PlayerRail>,
+    /// The player's vehicle's sections (`lights::tail_parts`), set before each `tick`: the
+    /// lights of the lanes they stand on stay asked until the last has left (#3248).
+    pub player_tail: Vec<lights::TailPart>,
     /// The map's signalling blocks (`signals.cfg`) and its configured points.
     pub blocks: blocks::BlockSys,
     pub switch_board: blocks::SwitchBoard,
@@ -295,6 +330,17 @@ pub struct TrafficSim {
     pub player_signalling: f32,
     pub player_beam_on: f32,
     pub player_waved: f32,
+    /// How often cars stop in the road with their hazards on (0 never, 1 the most;
+    /// `double_park`).
+    pub double_parking: f32,
+    /// The horns of the buses people drive, one stream for whoever answers them (the people
+    /// waiting at stops, the double-parked cars; fed by the app each step), the last press
+    /// the cars have heard, and the presses this step's cars hear (`fixed_step`).
+    pub horns: crate::horn_events::HornEvents,
+    pub horn_heard: u64,
+    pub honks_now: Vec<crate::horn_events::HornPress>,
+    /// The cars a flash of the player's high beam let go, and how long ago (`waving::Thanks`).
+    pub thanks: waving::Thanks,
     /// The player's vehicle and the LAN players' as the junctions see them (`way_user_on`),
     /// as of this tick.
     pub way_users: Vec<WayUser>,

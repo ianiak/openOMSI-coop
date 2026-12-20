@@ -118,8 +118,11 @@ when the game closes or after `--exit-after`. `OMSI_BENCH` works on offscreen ru
 | `OMSI_PROFILE` | flag | Log the time each stage of the frame takes, with a session summary at the end. |
 | `OMSI_PROFILE_GPU` | flag | Profile: wait for the GPU so its time shows as a stage of its own. |
 | `OMSI_PROFILE_JSON` | file | With `OMSI_PROFILE`: also write the session summary (after the 15 s warm-up) as JSON into this file. Compare runs with `scripts/compare-performance.py`. |
+| `OMSI_GPU_TEXTURES` | flag | Log every GPU texture the renderer makes (label, size, format, bytes): created, not net of frees. Sum them with `grep "gpu texture"`. |
 | `OMSI_GPU_TIMERS` | flag | Measure GPU time per pass with timestamp queries. |
 | `OMSI_GPU_TIMERS_RAW` | flag | With `OMSI_GPU_TIMERS`: the passes in the order the GPU finished them. |
+| `OMSI_GPU_TIMERS_SECTIONS` | flag | With `OMSI_GPU_TIMERS`: time Main Pass sections (may perturb GPU scheduling). |
+| `OMSI_NO_ADAPTIVE_GPU_TIMERS` | flag | Disable automatic shadow-budget GPU timing (explicit profiling still works). |
 | `OMSI_BENCH` | number | Offscreen: draw the final picture this many more times and log the median CPU and GPU-wait time. |
 | `OMSI_BENCH_FRAMES` | flag | With `OMSI_BENCH`: log every bench frame's times, not only the medians. |
 | `OMSI_BENCH_STEREO` | flag | With `OMSI_BENCH`: benchmark a still stereo pair without a headset. `--size` is per eye; 100 degree vertical field of view, 64 mm eye distance. |
@@ -128,7 +131,7 @@ when the game closes or after `--exit-after`. `OMSI_BENCH` works on offscreen ru
 
 | Variable | Values / default | What it does |
 | --- | --- | --- |
-| `OMSI_REALISTIC_ROAD` | flag | Turn on the **Realistic road physics** setting for this run (slip-angle tyres, surfaces, road roughness, wind), to compare with the OMSI 2 model. |
+| `OMSI_REALISTIC_ROAD` | flag | Developer only: drive with the withdrawn realistic road model (slip-angle tyres, surfaces, road roughness, wind) instead of OMSI 2's; not supported for play. |
 | `OMSI_FOOT_WALK` | number; default `1.4` | On foot: the walking pace in m/s. |
 | `OMSI_FOOT_RUN` | number; default `3.8` | On foot: the pace of a run (Shift) in m/s. |
 | `OMSI_IBIS_BUDGET` | number; default `10` | Seconds the IBIS typist may take per entry. |
@@ -148,6 +151,8 @@ when the game closes or after `--exit-after`. `OMSI_BENCH` works on offscreen ru
 | --- | --- | --- |
 | `OMSI_ROOT` | folder; default: found automatically | The OMSI 2 installation folder. Tests that need real content also use it as content root. |
 | `OMSI_CONTENT` | folder; default: beside the game | The content folder (mods, archives, screenshots). Android and iOS set it at runtime. |
+| `OMSI_CACHE_DIR` | folder; default `cache` in the settings folder | The cache folder (textures, map pictures, the shader cache), instead of the settings folder's or the one `openomsi-folders.cfg` beside the program names (see [LAUNCHER.md](LAUNCHER.md)). |
+| `OMSI_USER_DIR` | folder; default `~/.openomsi` | The settings folder (settings, logs, caches), instead of `~/.openomsi` or the one `openomsi-folders.cfg` beside the program names (see [LAUNCHER.md](LAUNCHER.md)). |
 | `OMSI_CONTENT_ZIP` | paths, separated like `PATH` | Extra content archives, as `--content-zip`. |
 | `OMSI_AMBIENCE_DIR` | folder | Folder of the ambience recordings (with its `pack.json`), instead of `ambience` beside the program or in `~/.openomsi`. |
 | `OMSI_AVATARS_DIR` | folder | Folder of the passenger avatars (with its `pack.json`), instead of `avatars` beside the program or in `~/.openomsi`. |
@@ -244,7 +249,6 @@ files, or show a debug view.
 | `OMSI_DEBUG_LIGHTS` | `all`, `near` or controller names | Log every light change of those traffic light programs. |
 | `OMSI_DEBUG_LIGHT_GRID` | flag | Log lights left out of a full light-grid cell. |
 | `OMSI_DEBUG_MESHES` | text; unset: off | Log per material slot which part of its texture a mesh shows (display texts). |
-| `OMSI_DEBUG_MIRRORS` | flag | Log each mirror's eye, angles and field of view. |
 | `OMSI_DEBUG_MISSING` | flag | Log where missing textures were looked for. |
 | `OMSI_DEBUG_NAN` | flag | Warn at every write of a NaN or infinity into a script variable. |
 | `OMSI_DEBUG_NAV` | flag | Log navigation details (e.g. stops whose tiles are not loaded). |
@@ -315,6 +319,7 @@ frame by frame.
 | `OMSI_GROUND_GAP` | text | Offscreen CSV (or -): how far every drawn tyre stands over or sinks into the ground. |
 | `OMSI_GROUND_GAP_RADIUS` | number; default `150` | With `OMSI_GROUND_GAP`: the radius in metres. |
 | `OMSI_LAN_TRACE` | text | LAN CSV file: where the host's people are drawn. |
+| `OMSI_STEAM_TRACE` | flag | Print the Steam connection's packets (the launcher's download of OMSI 2 from Steam) to stderr. |
 | `OMSI_SUSP_TRACE` | text | Offscreen CSV: body height and each wheel's travel and load every frame. |
 | `OMSI_SUSP_TRACE_WINDOW` | text | Window CSV: each wheel's travel every frame. |
 | `OMSI_TRACE_AI` | text | CSV: every AI car's pose, steering and speed every frame. |
@@ -429,6 +434,7 @@ Each check logs what it finds while the map loads or the bus drives.
 | `OMSI_CHECK_WALLS` | flag | Check: everybody inside a bus who stands away from its walkways. |
 | `OMSI_CHECK_WHEELS` | flag | Map check: probe the ground along every lane's wheel tracks (invisible walls, humps, holes). |
 | `OMSI_CLICK_ALL` | flag | Check: aim at every clickable item of the cab and report which one would actually be operated. |
+| `OMSI_CLASSIC_UNPACKED_VARYINGS` | flag | AMD Vulkan: use the unpacked classic vertex/fragment interface for A/B profiling. |
 | `OMSI_TRIGGER_ALL` | flag | Check: fire every [mouseevent] of the model and compare the variables before and after. |
 | `OMSI_ROAD_PHOTO` | flag | Map check: photograph the road network from above and report grass where a carriageway should be. |
 | `OMSI_ROAD_PHOTO_N` | number; default `400` | With `OMSI_ROAD_PHOTO`: number of sample points. |
@@ -497,10 +503,12 @@ Read only by `cargo test` and the examples, never by the game.
 | `OMSI_PICK_BUSES` | text | cargo test -p omsi-app installed_switches_stay_reachable_from_inside: more .bus files to check, by commas (under the root, or absolute). |
 | `OMSI_API_BLESS` | flag | cargo test -p omsi-plugin api_manifest: write docs/plugin-api.json and the reference tables of docs/PLUGINS.md again from the plugin API registry. |
 | `OMSI_TEST_AVATAR` | text | Test only: an avatar FBX for the avatar loading test (`cargo test -p omsi-sim a_rocketbox_avatar_loads -- --ignored`). |
+| `OMSI_SUN_GLOW_SHOT` | text | Test only: a folder the sun glow tests write their pictures to (`cargo test -p omsi-render sun_glow -- --ignored`, with `OMSI_ROOT` for the stock pictures). |
 | `OMSI_TEST_CLIPS` | text | Test only: a folder of Rocketbox motion clips (`f_walk_neutral_01.fbx`, ...) for the clip test (`cargo test -p omsi-sim rocketbox_clips -- --ignored`, with `OMSI_TEST_AVATAR`). |
 | `OMSI_TEST_PACKAGE_MAP` | text | Test only: the global.cfg of a map that carries a package, for the launcher route map test (`cargo test -p omsi-launcher-model the_package_of_a_real_map_is_exported -- --ignored`). |
 | `OMSI_TEST_WINE_DIR` | text | Plugin demo test: folder holding omsi-plugin-host.exe for Wine. |
 | `OMSI_TEST_LEGACY_TROLLEY_DRIVE` | flag | Test only: set by the trolley test on the child process it starts to run itself with the realistic physics on. |
+| `OMSI_TEST_REUSE_RICH_SCENE_VARIANTS` | flag | Test only: share full-feature scene pipelines in the DX12 WARP pixel test; production builds ignore this flag. |
 | `OMSI_TOBII_RAW` | text | Tests: a file for the Tobii tracker's raw poses (record_the_tracker_here). |
 | `OMSI_TOBII_SECS` | number; default `8` | Tests: how long the Tobii tracker is recorded. |
 
@@ -525,8 +533,10 @@ comparing the two.
 | `OMSI_MIRROR_ENHANCED` | flag | Draw the mirrors with the enhanced shading again. |
 | `OMSI_NOZCHECK_BIAS` | flag | The old reading of [matl_noZcheck] (A/B). |
 | `OMSI_NO_AO` | flag | No ambient occlusion pass. |
+| `OMSI_SSAO_CHEAP` | flag | Force quarter-resolution, eight-sample raster SSAO when SSAO is enabled. |
 | `OMSI_NO_AO_REACH` | flag | The depth prepass that only the ambient occlusion needs draws the far scenery too, past the occlusion's reach (A/B). |
 | `OMSI_NO_BEAM_SHADOWS` | flag | Enhanced: the headlamps' and street lamps' beams in fog, rain and snow are not cut by what stands in them (the old picture). |
+| `OMSI_PHONE_SHADOWS` | flag | The phones' sun shadow filter on a computer: one hardware 2x2 comparison instead of the soft tent (A/B). |
 | `OMSI_NO_BOUNDS_CACHE` | flag | No cache of instance bounds. |
 | `OMSI_NO_BUMP` | flag | No bump maps. |
 | `OMSI_NO_BUNDLES` | flag | Record the main pass directly instead of from render bundles. |
@@ -548,9 +558,12 @@ comparing the two.
 | `OMSI_NO_LAMP_SIGHT` | flag | Enhanced by night: every lamp near the line of sight dazzles, hidden or not. |
 | `OMSI_NO_LIGHT_MAP` | flag | No night light maps on the tiles (A/B). |
 | `OMSI_NO_MATERIAL_SPLINE_BATCHING` | flag | No batching of splines by material. |
+| `OMSI_NO_MIRROR_OCCLUSION` | flag | Render all requested mirrors without GPU visibility queries for A/B profiling. |
 | `OMSI_NO_MODEL_ORDER` | flag | Draw the opaque parts of ordered models first again (A/B). |
 | `OMSI_NO_MSAA_PREPASS` | flag | No depth prepass with multisampling. |
 | `OMSI_NO_NAV_CULL` | flag | The navigator draws all of its ground and houses every frame, not only what its camera sees (A/B). |
+| `OMSI_NO_OPAQUE_DEPTH_SORT` | flag | Force original material batch ordering even when depth sorting is enabled. |
+| `OMSI_OPAQUE_DEPTH_SORT` | flag | Opt into front-to-back opaque batch ordering for controlled GPU-overdraw benchmarks. |
 | `OMSI_NO_OWN_VEHICLE_LAMP_BLOCK` | flag | Other vehicles' lamps light the player's vehicle inside and the street beyond it through its body again (A/B). |
 | `OMSI_NO_PBR` | flag | No PBR materials. |
 | `OMSI_NO_POLL_THREAD` | flag | No device poll thread. |
@@ -570,10 +583,13 @@ comparing the two.
 | `OMSI_NO_SPLINE_BATCHING` | flag | No spline batching. |
 | `OMSI_NO_SPRAY` | flag | No tyre spray. |
 | `OMSI_REPAIR_BODY_DEPTH` | flag | The old guess for [matl_alpha] 2 vehicle bodies (A/B). |
-| `OMSI_RT_REFL_HALF` | flag | Trace reflections at half size. |
+| `OMSI_RT_REFL_FULL` | flag | Trace reflections at full size (half size by default). |
+| `OMSI_SCENE_BRANCH_MODE` | `conservative`, else the optimized branches | Enhanced scene shader branch strategy for A/B profiling (never on OpenGL). |
 | `OMSI_SERIAL_PIPELINES` | flag | Compile the renderer's pipelines one after the other on one thread, as before (A/B). |
 | `OMSI_SHADOW_FAR_EVERY_FRAME` | flag | Redraw the far shadow map every frame. |
 | `OMSI_SHADOW_NEAR_EVERY_FRAME` | flag | Redraw the near shadow map every frame. |
+| `OMSI_SKIN_CPU` | flag | Skin people on the CPU again and upload their vertices, as before the GPU skinning (A/B). |
+| `OMSI_SKIN_GPU` | flag | Skin people on the GPU even where the automatic choice keeps them on the CPU (A/B: integrated graphics, original animation). |
 | `OMSI_SKY_CUBE_EVERY_FRAME` | flag | Enhanced: redraw a slice of the sky cube every frame again, not at most 60 a second (A/B). |
 
 ### World, traffic and physics
@@ -596,6 +612,7 @@ comparing the two.
 | `OMSI_OLD_WORLD_GRID` | flag | Maps with world coordinates take the one tile size of 371.9 m (comparison). |
 | `OMSI_ROAD_CUT` | flag | Take the ground away under every road surface (Omsi.exe does not). |
 | `OMSI_TERRAIN_ALIGN` | flag | Align the terrain to the splines again at load (A/B; Omsi.exe does not). |
+| `OMSI_TUNNEL_URL` | URL; default: built-in | Base URL of the service that opens a backup tunnel when the quick tunnel does not answer. |
 | `OMSI_TYRE_SUSPENSION` | flag | The old suspension with wheel mass, tyre and bump stops (A/B). |
 
 ## Apple and launcher variables
@@ -605,10 +622,13 @@ These are read outside the game's Rust code, so the list in `flags.rs` does not 
 | Variable | Values / default | What it does |
 | --- | --- | --- |
 | `OMSI_APPLE_PAGE` | text | iPhone/iPad launcher: open on a page without a person at it: a page name (`settings`, `games`, ...), `tab:more`, `picker:bus`, `sheet:trip` or `onboarding[:step]`. For the Simulator and CI. |
+| `OMSI_AUTOSTART` | JSON | Phone/tablet: start this duty once at launch, without the launcher page. The launcher's duty (`map`, `bus`, `time`, `traffic`, `weather` …) plus `"args"`, more of the game's command line (`["--exit-after", "135"]`). Set in `openOMSI/env.txt`; see `scripts/bench-mobile.sh`. |
 | `OMSI_APPLE_START` | number | iPhone/iPad launcher: press Start after this many seconds. |
 | `OMSI_APPLE_ORIENT` | `landscape` or `portrait` | iPhone/iPad: turn the screen that way, to check either layout on a Simulator. |
 | `OPENOMSI_LAUNCHER_SELFTEST` | `1` | Desktop launcher: the window stays hidden, the page checks itself (commands, pictures, font, every page), prints a report and the program exits. `0` or empty is off. |
 | `OPENOMSI_WEBVIEW_FRESH` | flag | Windows launcher: set the WebView2 profile aside and start with a fresh one. The game sets it when the launcher window could not open. |
+| `OPENOMSI_WEBVIEW_SAFE` | flag | Linux launcher: turn WebKit's accelerated compositing off too. The launcher starts itself again with it when its page drew nothing 7 s after the start. |
+| `OPENOMSI_WEBVIEW_RETRY` | flag | Set by the launcher on that second start: when its page stays empty too, it hands the failure to the game program, which offers its own menu. |
 | `OPENOMSI_NO_WEBVIEW` | flag | Windows: the desktop launcher could not open for lack of WebView2. The built-in launcher then offers to install it. Set by the game. |
 | `OPENOMSI_BIN` | path | The game program the launcher starts. Set by the game when it opens the launcher. |
 | `OPENOMSI_CONTAINER` | path | iPhone/iPad: the app's container folder. Set by the app at start. |

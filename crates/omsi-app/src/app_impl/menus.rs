@@ -37,10 +37,39 @@ impl App {
         self.menus.menu_drag = None;
     }
 
+    pub(super) fn toggle_game_menu(&mut self) {
+        if self.menus.game_menu.is_some() || self.menus.chooser.is_some() {
+            if self.menus.key_capture.is_some() {
+                self.cancel_key_capture();
+            }
+            if self.menus.game_menu.is_some() {
+                self.close_game_menu_from_player();
+                if self.menus.game_menu.is_some() {
+                    return;
+                }
+            }
+            self.menus.chooser = None;
+            self.menus.admin_list = None;
+            self.menus.list_kind = None;
+            self.menus.dropdown = None;
+        } else {
+            self.open_game_menu();
+        }
+    }
+
+    /// A direct dismissal (Resume, Esc, toggle) asks first when graphics edits are pending.
+    pub(crate) fn close_game_menu_from_player(&mut self) {
+        if self.menus.game_menu.is_some() && crate::game_lists::open_graphics_popup(self) {
+            return;
+        }
+        self.close_game_menu();
+    }
+
     pub(crate) fn close_game_menu(&mut self) {
         self.shell.clear_bus_preview();
         self.shell.ui.dismiss_popups();
         self.shell.pause_online.management = None;
+        self.menus.graphics_popup = None;
         // Never keep unconfirmed graphics changes after dismissing the entire menu.
         if self.menus.graphics_before.is_some() {
             crate::game_lists::cancel_graphics_changes(self);
@@ -81,6 +110,24 @@ impl App {
 
     pub(crate) fn menu_key(&mut self, event_loop: &ActiveEventLoop, code: KeyCode) {
         self.menus.menu_kbd = true;
+        // The graphics popup is modal: arrows switch Apply/Cancel, Enter answers, Esc keeps editing.
+        if let Some(apply) = self.menus.graphics_popup {
+            match code {
+                KeyCode::Escape => crate::game_lists::dismiss_graphics_popup(self),
+                KeyCode::ArrowUp
+                | KeyCode::ArrowDown
+                | KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::KeyW
+                | KeyCode::KeyS
+                | KeyCode::Tab => self.menus.graphics_popup = Some(!apply),
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+                    crate::game_lists::graphics_popup_choice(self, apply)
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.shell.pause_online.management.is_some() {
             if code == KeyCode::Escape {
                 if let Some((_, stage)) = self
@@ -169,7 +216,7 @@ impl App {
             {
                 self.toggle_pause()
             }
-            KeyCode::Escape => self.close_game_menu(),
+            KeyCode::Escape => self.close_game_menu_from_player(),
             KeyCode::ArrowUp | KeyCode::KeyW => {
                 self.menus.game_menu = Some(self.pause_menu_step(sel, false))
             }
@@ -292,6 +339,9 @@ impl App {
     /// The mouse wheel over the game menu: the chosen line moves (the menu scrolls with it),
     /// in a list the same; no wrapping round.
     pub(crate) fn menu_wheel(&mut self, amount: f32) {
+        if self.menus.graphics_popup.is_some() {
+            return;
+        }
         // (the pause menu of the launcher's toolkit scrolls what is under the mouse itself)
         if self.shell_takes_mouse() {
             self.menus.menu_kbd = false;
@@ -413,7 +463,7 @@ impl App {
             }
         }
         match id {
-            "resume" => self.close_game_menu(),
+            "resume" => self.close_game_menu_from_player(),
             "options" => self.open_list(crate::game_lists::ListKind::Options(0)),
             "controls" => self.open_list(crate::game_lists::ListKind::Controls),
             "camera" => {

@@ -95,6 +95,29 @@ impl App {
             self.set_mouse_drive(false);
             self.service_msg = Some(("Mouse steering off".into(), 3.0));
         }
+        // Right-click in the F4 map view (before the right button's zoom, which would take
+        // the click when `alt_view` is off): recentre the map camera on the ground under
+        // the cursor, as in OMSI 2's map camera (F4). Only there: the F3 outside view,
+        // which has no map camera, keeps its zoom.
+        if pressed
+            && self.view == "outside"
+            && self.cam.map_camera.is_some()
+            && !self.input.buttons_held.0
+        {
+            if let Some(w) = self.world.as_ref() {
+                if let Some((o, d, _)) = self.cursor_ray_now() {
+                    if let Some(hit) = crate::placing::ground_hit(w, o, glam::DVec3::from(d), 500.0)
+                    {
+                        if let Some(cam) = self.camera.as_mut() {
+                            centre_map_camera(cam, hit);
+                            self.cam.map_camera = Some(cam.clone());
+                        }
+                    }
+                }
+            }
+            self.sync_look_hold();
+            return;
+        }
         if pressed && self.right_zooms() && self.start_both_drag() {
             self.sync_look_hold();
             return;
@@ -167,6 +190,12 @@ impl App {
     /// The cursor's new place in the window, as the window reported it or as the mouse
     /// steering's point stands in it.
     pub(super) fn cursor_moved_to(&mut self, x: f32, y: f32) {
+        // the MileZero card's volume slider being dragged follows the cursor
+        if self.sound.milezero.dragging {
+            self.input.cursor = (x, y);
+            self.milezero_volume_at(x);
+            return;
+        }
         // a plugin's slider or panel being dragged follows the cursor
         if self.integrations.plugin_drag_move(x, y) || self.game_panel_drag(x) {
             self.input.cursor = (x, y);
@@ -397,6 +426,7 @@ impl App {
             if self.view == "outside" {
                 let k = (1.0 + (y0 - y) / 500.0).max(0.05);
                 self.cam.orbit = (v0 * k).clamp(ORBIT_MIN, ORBIT_MAX);
+                self.cam.map_camera = None;
             } else if self.settings.precision_zoom {
                 // precision zoom from the press anchor (drag down zooms in):
                 // the FOV-multiplier curve instead of the linear way, same
@@ -530,16 +560,31 @@ impl App {
         if self.menus.game_menu.is_none() && self.editor_mouse(pressed) {
             return;
         }
+        // the MileZero card's volume slider let go: the volume is kept for the next game
+        if !pressed && self.sound.milezero.dragging {
+            self.milezero_drag_end();
+            return;
+        }
         // the MileZero card: its buttons, and a press on it goes no further
         if pressed && self.settings.milezero {
             let (x, y) = self.input.cursor;
             let at = |r: Option<[f32; 4]>| {
                 r.is_some_and(|r| x >= r[0] && x < r[2] && y >= r[1] && y < r[3])
             };
-            let (play, request, card) = self.ui.as_ref().map_or((false, false, false), |u| {
-                (at(u.mz.play), at(u.mz.request), at(u.mz.rect))
-            });
-            if play {
+            let (play, request, volume, card) =
+                self.ui.as_ref().map_or((false, false, false, false), |u| {
+                    (
+                        at(u.mz.play),
+                        at(u.mz.request),
+                        at(u.mz.volume),
+                        at(u.mz.rect),
+                    )
+                });
+            if volume {
+                self.sound.milezero.dragging = true;
+                self.milezero_volume_at(x);
+                return;
+            } else if play {
                 self.sound.milezero.want_play = !self.sound.milezero.want_play;
                 return;
             } else if request {
@@ -868,10 +913,12 @@ impl App {
             && self.menus.game_menu.is_none()
             && !self.mouse_steering_now()
         {
-            if let Some(id) = crate::game_panels::take_control::bus_under_cursor(self) {
-                if crate::game_panels::take_control::ask(self, id) {
-                    return;
-                }
+            // (a timetable bus: take control of it; any other AI vehicle: take it off the
+            // road, #1453)
+            match crate::game_panels::take_control::vehicle_under_cursor(self) {
+                Some((id, true)) if crate::game_panels::take_control::ask(self, id) => return,
+                Some((id, false)) if crate::game_panels::remove_car::ask(self, id) => return,
+                _ => {}
             }
             if self
                 .player
@@ -1200,16 +1247,43 @@ mod reach_tests {
 }
 
 impl App {
+    /// The MileZero card's volume slider let go, where the button came up, or the focus or
+    /// the cursor left the window (a button let go outside it never reaches us, and the
+    /// knob would otherwise follow the cursor back in): the volume is kept for the next game.
+    pub(crate) fn milezero_drag_end(&mut self) {
+        if !self.sound.milezero.dragging {
+            return;
+        }
+        self.sound.milezero.dragging = false;
+        crate::game_lists::remember_setting(
+            "milezero_volume",
+            &self.settings.milezero_volume.to_string(),
+        );
+    }
+
+    /// The MileZero volume set from the cursor's place `x` along the card's slider, in
+    /// the options' steps of 1 % (kept when the slider is let go).
+    fn milezero_volume_at(&mut self, x: f32) {
+        let Some(t) = self.ui.as_ref().and_then(|u| u.mz.volume) else {
+            return;
+        };
+        let k = ((x - t[0]) / (t[2] - t[0]).max(1.0)).clamp(0.0, 1.0);
+        self.settings.milezero_volume = (k * 100.0).round() / 100.0;
+    }
+
     /// A key pressed while a MileZero song request is being typed: true when it was taken.
     pub(crate) fn milezero_typing(&mut self, event: &winit::event::KeyEvent) -> bool {
         use winit::keyboard::{Key, NamedKey};
+        let driver = self.session.career.driver.as_ref().map(|d| d.name.clone());
         let mz = &mut self.sound.milezero;
         if event.state != ElementState::Pressed || mz.typing.is_none() {
             return false;
         }
         match &event.logical_key {
-            Key::Named(NamedKey::Enter) => mz.submit(),
+            Key::Named(NamedKey::Enter) => mz.submit(driver.as_deref()),
             Key::Named(NamedKey::Escape) => mz.typing = None,
+            // with or without the driver's name, as the box shows before it is sent
+            Key::Named(NamedKey::Tab) => mz.anonymous = !mz.anonymous,
             Key::Named(NamedKey::Backspace) => {
                 if let Some(t) = mz.typing.as_mut() {
                     t.pop();
@@ -1265,5 +1339,51 @@ mod vr_drag_tests {
         app.input.dragging = false;
         app.on_vr_cursor_moved(506.0, 399.0);
         assert_eq!(app.input.drag_delta, (3.0, -2.0));
+    }
+}
+
+/// The F4 map camera recentred on `hit`: 30 m above it, looking 45 degrees down along its
+/// heading from 30 m back, so that the middle of the picture is the clicked point (30 m
+/// straight above it, the view's centre lay 30 m beyond it on level ground).
+pub(crate) fn centre_map_camera(cam: &mut omsi_render::Camera, hit: glam::DVec3) {
+    const HEIGHT: f64 = 30.0;
+    cam.pitch = -45.0;
+    let fwd = cam.forward().as_dvec3();
+    cam.position = hit - fwd * (HEIGHT / -fwd.z);
+}
+
+#[cfg(test)]
+mod centre_map_camera_tests {
+    use super::centre_map_camera;
+    use glam::DVec3;
+
+    /// After the recentring the centre of the view meets the ground at the clicked point,
+    /// whichever way the camera faces, from 30 m above it.
+    #[test]
+    fn the_view_centre_lands_on_the_clicked_point() {
+        let hit = DVec3::new(1200.5, -340.25, 33.2);
+        for yaw in [0.0f32, 37.0, 90.0, 181.0, 307.0] {
+            let mut cam = omsi_render::Camera {
+                position: DVec3::ZERO,
+                yaw,
+                pitch: -10.0,
+                roll: 0.0,
+                fov_deg: 60.0,
+                near: 0.1,
+                far: 1000.0,
+            };
+            centre_map_camera(&mut cam, hit);
+            assert!(
+                (cam.position.z - hit.z - 30.0).abs() < 1e-6,
+                "{yaw}: {:?}",
+                cam.position
+            );
+            let fwd = cam.forward().as_dvec3();
+            let t = (hit.z - cam.position.z) / fwd.z;
+            let centre = cam.position + fwd * t;
+            assert!((centre - hit).length() < 1e-3, "{yaw}: centre {centre:?}");
+            assert_eq!(cam.pitch, -45.0);
+            assert_eq!(cam.yaw, yaw);
+        }
     }
 }

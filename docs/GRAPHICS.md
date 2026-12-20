@@ -18,6 +18,11 @@ Choose the mode in **Settings → Graphics → Graphics** (`graphics` in `settin
 `--enhanced` and `--enhanced-plus` choose a mode for one game from the command line. A settings
 file with `graphics=enhanced_plus` reads as Enhanced with ray tracing on.
 
+Vanilla and Vanilla+ draw the sun's glow as OMSI 2 does with *Sun glow* on: a glow and a star
+round the sun, over the whole picture, while the sun is in sight. A building, a tree, a vehicle
+or an overcast sky hides it, and a cloud in front of the sun weakens it. It is on by default;
+**Settings → Graphics → Sun glow** (`sun_glow`) turns it off.
+
 **Sun shadows** (`shadows`) are a separate switch in every mode: they can be turned on in Vanilla
 or off in Enhanced, including with Real-Time Ray Tracing. The Low preset starts them off; the
 other presets start them on, and changing them afterwards leaves the mode alone.
@@ -116,7 +121,7 @@ is shown; anything else reads *Custom*.
 | Preset | Mode | Main changes |
 | --- | --- | --- |
 | **Low** | Vanilla | no MSAA, 75 % render scale, 512 shadows, sun shadows off, 128 mirrors (economical), 300 m view, few small objects, low rain, no puddles |
-| **Medium** | Vanilla+ | the defaults: 4x MSAA, 8x anisotropic, 2048 shadows, 256 mirrors |
+| **Medium** | Vanilla+ | the defaults: 2x MSAA, 8x anisotropic, 2048 shadows, 256 mirrors |
 | **High** | Enhanced | 2x MSAA, street lamps and vehicles cast shadows, low puddles |
 | **Extra** | Enhanced | 4x MSAA, 512 mirrors, cloud shadows, glow of lights, street light Auto, full puddles |
 | **Max** | Enhanced | 16x anisotropic, 4096 shadows, every light casts shadows, mirrors as the picture, 2000 m view and 1500 m objects, street light On |
@@ -184,16 +189,27 @@ turns it off when the graphics card is the limit.
   on the road. Off, only the sun shadow map shades under a vehicle.
 - **Shadows cast by** (`shadow_casters`): every solid mesh, or only the `[shadow]` meshes as in
   OMSI 2.
+- **Shadow distance** (`shadow_distance`): the detailed shadows reach 140 m round the camera;
+  beyond, up to 700 m, the coarse far shadow map takes only what is 6 m across or more
+  (*Normal*). *Far* lets everything from 2 m (cars, trees, houses) cast there, *Farthest*
+  everything from 0.6 m (posts, people). The far map is drawn every fourth frame, so the cost
+  is small, and its shadows are softer, with texels of a third to two thirds of a metre.
 
 ## Rain, puddles and snow
 
 ### Rain quality
 
-| Rain quality | Drops on the glass | Spray | Falling streaks |
+| Rain quality | Drops on the glass (Enhanced) | Spray | Falling streaks |
 | --- | --- | --- | --- |
 | **High** (default) | painted 30 times a second | every vehicle | full |
 | **Medium** | 15 times a second | your bus only | half |
 | **Low** | OMSI 2's texture rain (from the next bus loaded) | none | a quarter |
+
+Vanilla and Vanilla+ use the bus's original texture rain at every rain quality,
+without procedural player-window masks or their scene refraction. Settled window snow
+and manual snow clearing remain available. Rain quality
+still controls spray and falling streaks. Reload the bus after changing the
+material's rain policy.
 
 Rain and snow stay outside your bus's bounding box. Heavy rain darkens the day enough for the
 saloon lights to matter.
@@ -416,3 +432,7 @@ frame instead, at the cost of one mirror picture a frame per panel. Panels are n
 Three monitors as one wide view: [Triple screen](triple-screen.md). OpenXR headsets on
 Windows: [Virtual reality](VR.md). The settings for both are in
 [Launcher and settings](LAUNCHER.md#outside-views-head-tracking-triple-screen-vr).
+
+### Optional lightweight SSAO
+
+Set `ssao_cheap=1` in `settings.cfg` (with `ssao=1`) to use raster AO at one quarter of each screen dimension with eight samples. Set `ssao_cheap=0` (default) for the existing half-resolution, twelve-sample AO. The launcher and in-game Graphics menu expose **Lightweight ambient occlusion (SSAO)**, and graphics profiles retain the choice. Restart the game after changing the setting. The option does not enable AO by itself or override Vanilla, OpenGL, ray-traced lighting, or weak-GPU restrictions. `OMSI_SSAO_CHEAP=1` remains available for A/B runs. On supported Android devices, compatible complete sRGB ASTC/ETC2 KTX mip chains can remain compressed using the existing GPU texture compression setting; otherwise the RGBA path remains available.

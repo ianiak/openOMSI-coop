@@ -22,6 +22,11 @@ pub struct ScriptedCabinAir {
     pub temperature: f32,
     /// Outlet temperature (°C) while the front blower is feeding the glass.
     pub front_air: Option<f32>,
+    /// The scripts' front blower is one the engine reads (`heizung.osc`'s, the NLC's), so
+    /// `front_air` None means it is off. Otherwise the scripts keep the cabin's temperature
+    /// but their blower is unknown, and the built-in defroster blows while the engine runs:
+    /// taken as off, a fogged windscreen never cleared however hot the heating ran (#3675).
+    pub blower_known: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +54,7 @@ pub(crate) struct ProgramIds {
 impl ProgramIds {
     fn of(p: &Program) -> ProgramIds {
         let owns = |name: &str| p.var(name).is_some_and(|v| p.stores(v));
+        let runs = |name: &str| p.var(name).is_some_and(|v| p.runs_store(v));
         let fan_jet_target = p.var("fanheater_t_target");
         let nlc_heater = p
             .var("engine_temperature")
@@ -62,8 +68,10 @@ impl ProgramIds {
         ProgramIds {
             refresh_strings: p.var("Refresh_Strings"),
             driver_seat: p.var("Driver_Seat_VertTransl"),
-            owns_cabin_temp: owns("Cabinair_Temp"),
-            owns_cabin_rel_hum: owns("Cabinair_relHum"),
+            // (only what the scripts actually run: a heating script no frame calls keeps
+            // nothing, #4398)
+            owns_cabin_temp: runs("Cabinair_Temp"),
+            owns_cabin_rel_hum: runs("Cabinair_relHum"),
             fan_jet_target,
             fan_heater_rate: p.var("cabinair_Vrate_fanheater"),
             nlc_heater,
@@ -98,6 +106,8 @@ impl VehicleInstance {
         Some(ScriptedCabinAir {
             temperature,
             front_air,
+            blower_known: ids.fan_heater_rate.is_some()
+                && (ids.fan_jet_target.is_some() || ids.nlc_heater.is_some()),
         })
     }
 
@@ -148,6 +158,7 @@ mod tests {
             Some(ScriptedCabinAir {
                 temperature: 18.0,
                 front_air: Some(40.0),
+                blower_known: true,
             })
         );
         assert_eq!(v.var("Cabinair_absHum"), Some(20.0));

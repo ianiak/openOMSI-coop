@@ -220,6 +220,8 @@ pub struct Scene {
     /// Which scene this is, different for every one made (`Renderer::new_scene`): what keeps
     /// ids of the scene's meshes and instances can tell they belong to one replaced since.
     pub serial: u64,
+    /// Invalidates delayed mirror visibility when geometry or texture coverage changes.
+    pub(crate) visibility_revision: std::sync::atomic::AtomicU64,
     pub meshes: Vec<GpuMesh>,
     pub textures: Vec<GpuTexture>,
     /// Texture slot read by procedural rain films.
@@ -262,9 +264,11 @@ pub struct Scene {
     pub(crate) corona_count: u32,
     /// What `corona_buf` holds (the bytes last written): the window's picture and its
     /// mirrors send the same coronas in a frame, and it is written once.
-    pub(crate) corona_sent: Vec<u8>,
+    pub(crate) corona_sent: Vec<crate::lighting::GpuCorona>,
     /// The frame's draw list (see `Batch`), shared by the shadow, prepass and main passes.
     pub(crate) draw_buf: Option<GpuArray>,
+    /// Last uploaded draw indices, including mirror and other auxiliary views.
+    pub(crate) draw_sent: Vec<u32>,
     pub(crate) camera_bind_group: Option<wgpu::BindGroup>,
     /// Which snow track field `camera_bind_group` binds (see `LightRes::snow_track_made`).
     pub(crate) snow_track_seen: u32,
@@ -341,6 +345,8 @@ pub struct Scene {
     /// How strongly each light of a grid cell lights the cell's middle (parallel to the
     /// grid): a full cell keeps its strongest (see `Renderer::prepare_lights`).
     pub(crate) grid_strength: Vec<f32>,
+    /// Per-cell weakest slot, priority count and replacement mark, reused between views.
+    pub(crate) grid_rank: Vec<[u8; 3]>,
     pub(crate) grid_marks: Vec<bool>,
     /// The smoke's sprites, their order and the sorted list of the last `prepare_smoke`,
     /// kept for the next: every car's exhaust is thousands of sprites, and lists made anew

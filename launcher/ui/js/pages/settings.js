@@ -3,7 +3,7 @@ import { S, useStore, set, toast, remembered, remember } from '../store.js';
 import { t } from '../i18n.js';
 import { call, onPhone, inTauri } from '../api.js';
 import { Button, Select, Input, Toggle, Slider } from '../ui.js';
-import { saveSettings, applyTheme, fitWindow, launcherSize, LAUNCHER_SIZES, launcherLayout, LAUNCHER_LAYOUTS } from '../data.js';
+import { saveSettings, applyTheme, launcherSkin, fitWindow, launcherSize, LAUNCHER_SIZES, launcherLayout, LAUNCHER_LAYOUTS } from '../data.js';
 import { UpdateRow, checkUpdates } from '../updates.js';
 import { SETTINGS_TABS, GRAPHICS_PROFILE_KEYS } from './settings-schema.js';
 import { VersionsDialog } from './versions.js';
@@ -183,8 +183,7 @@ function NvidiaDlssInstall() {
   }, []);
   const open = (url) => call('open_url', { url }).catch((e) => toast(e.message, 'error'));
   const installed = !!status?.installed;
-  // (nothing to offer without an RTX card or beside no game)
-  if (status && !installed && (!status.rtx || !status.supported)) return null;
+  if (status && !status.supported) return null;
   const install = async () => {
     if (!accepted || busy || installed) return;
     setBusy(true);
@@ -202,8 +201,7 @@ function NvidiaDlssInstall() {
   return html`
     <div class="setting-row full">
       <div class="stack" style="gap:10px">
-        <${Name} label="NVIDIA DLSS runtime (optional)"
-          help="Not included with openOMSI. Installs NVIDIA's own DLLs only after your approval. Windows, NVIDIA RTX and a game restart required." />
+        <${Name} label="NVIDIA DLSS runtime (optional)" />
         <p class="muted small" style="margin:0">${t(status == null ? 'Checking NVIDIA DLSS files…'
           : installed ? 'NVIDIA DLSS runtime is installed.'
           : status.upscaling ? 'DLSS is installed without frame generation. Install again to add it.'
@@ -221,7 +219,7 @@ function NvidiaDlssInstall() {
           </label>
           <${Button} kind="primary" icon="download"
             label=${busy ? 'Downloading and verifying NVIDIA DLSS…' : 'Install NVIDIA DLSS'}
-            disabled=${busy || !accepted || !status?.supported || !status?.rtx}
+            disabled=${busy || !accepted || !status?.supported}
             onClick=${install} />
         `}
         ${problem && html`<p class="warn-fg small" role="alert">${problem}</p>`}
@@ -231,7 +229,7 @@ function NvidiaDlssInstall() {
 
 /** The quality presets, Low to Ultra: the one the settings match, else "Custom". A preset sets
  * the graphics mode too (Low is Vanilla, Ultra Enhanced with everything on). */
-function PresetRow() {
+export function PresetRow() {
   const [presets, setPresets] = useState([]);
   useEffect(() => {
     let gone = false;
@@ -354,16 +352,18 @@ function ProfilesBlock() {
 /** The shared UI look; the game stores the resolved look so both UIs follow it. */
 function ThemeRow() {
   const s = useStore();
-  const [theme, setTheme] = useState(() => remembered('theme', 'dark'));
+  const pick = () => (launcherSkin() === 'v2' && remembered('theme', 'dark') === 'dark' ? 'v2' : remembered('theme', 'dark'));
+  const [theme, setTheme] = useState(pick);
   useEffect(() => {
-    const pick = remembered('theme', 'dark');
-    if (pick !== theme) setTheme(pick);
+    const now = pick();
+    if (now !== theme) setTheme(now);
   }, [s.settings?.ui_theme]);
   return html`<div class="setting-row">
     <${Name} label="Launcher theme" />
-    <${Select} value=${theme} options=${[['dark', 'Dark'], ['light', 'Light theme'], ['system', 'System']]} onChange=${async (v) => {
+    <${Select} value=${theme} options=${[['dark', 'Dark'], ['light', 'Light theme'], ['system', 'System'], ['v2', 'openOMSI V2']]} onChange=${async (v) => {
       setTheme(v);
-      remember('theme', v);
+      remember('skin', v === 'v2' ? 'v2' : 'default');
+      remember('theme', v === 'v2' ? 'dark' : v);
       try {
         await applyTheme();
       } catch {
