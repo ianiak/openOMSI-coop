@@ -1,7 +1,7 @@
 name: Cooperativo - Windows x64
 on:
   push:
-    branches: [cooperativo, integracao-upstream]
+    branches: [integracao-upstream]
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
@@ -13,14 +13,16 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: (github.ref == 'refs/heads/cooperativo' || github.ref == 'refs/heads/integracao-upstream') && github.repository != 'openOMSI-org/openOMSI'
+    if: github.repository != 'openOMSI-org/openOMSI'
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+
+   - uses: actions/checkout@v7
+  with:
+    ref: integracao-upstream
+    fetch-depth: 0
+    persist-credentials: false
       - name: Check upstream and existing artifact
         id: plan
         shell: bash
@@ -56,10 +58,21 @@ jobs:
         run: |
           set -euo pipefail
           git config user.name 'Cooperativo CI'
-          git config user.email 'coop-ci@users.noreply.github.com'
+                    git config user.email 'coop-ci@users.noreply.github.com'
           if ! git -c commit.gpgsign=false merge --no-edit --no-ff "$UPSTREAM_SHA"; then
+            echo "========== GIT STATUS =========="
             git status --short
-            echo '::error::Conflito com upstream. Revise o merge localmente; nenhuma branch foi alterada.'
+
+            echo "========== CONFLICTING FILES =========="
+            git diff --name-only --diff-filter=U
+
+            echo "========== UNMERGED INDEX =========="
+            git ls-files -u
+
+            echo "========== MERGE DETAILS =========="
+            git log --oneline --graph --decorate -15
+
+            echo "::error::Conflito com upstream. Nenhuma branch foi alterada."
             exit 1
           fi
           # Keep the test-build marker understood by the upstream updater.
