@@ -5,6 +5,7 @@ use omsi_sim::people::{BusId, remote_bus_player};
 impl App {
     pub(super) fn frame_drawn(&mut self) {
         let sim = self.player_to_drawn_pose();
+        let mut aboard = false;
         let behind = self.traffic_drawn_behind();
         let drawer_owner = crate::coop_drawer::active_owner(self);
         let shared_crew=self.net.crew.conductor().filter(|&id| self.session.on_foot.is_none() && crate::plugin_io::bus::coop_peer_inside(self,id));
@@ -69,6 +70,7 @@ impl App {
                 moved,
             ) {
                 cam.position = eye + d;
+                aboard = true;
             }
             if let Some(t) = self.session.traffic.as_mut() {
                 t.sim.show_actual();
@@ -117,6 +119,7 @@ impl App {
             }
         }
         self.player_back_to_sim_pose(sim);
+        self.walker_to_drawn(aboard);
     }
 }
 
