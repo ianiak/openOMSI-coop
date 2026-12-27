@@ -71,7 +71,7 @@ jobs:
           up=$(awk -v ref="refs/tags/$tag" '$2==ref {base=$1} $2==ref"^{}" {peeled=$1} END {print (peeled ? peeled : base)}' tags.txt)
           coop=$(gh api "repos/$GITHUB_REPOSITORY/commits/integracao-upstream" --jq .sha)
           [[ "$coop" =~ ^[0-9a-f]{40}$ && "$up" =~ ^[0-9a-f]{40}$ ]]
-          name="coop-windows-x64-$tag-${coop:0:12}-${up:0:12}"
+          name="coop-windows-x64-$tag-r2-${coop:0:12}-${up:0:12}"
           echo "Coop: $coop • openOMSI: $up" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$FORCE" != true ]]; then
             for prefix in "$name" "falha-$name"; do
@@ -108,6 +108,9 @@ jobs:
           ref: ${{ needs.plan.outputs.coop }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - name: Integrar em cópia temporária
         run: |
           set -euo pipefail
@@ -119,20 +122,164 @@ jobs:
           git config user.email 'coop-ci@users.noreply.github.com'
           log="$RUNNER_TEMP/coop-merge.txt"
           printf 'Coop: %s\nopenOMSI: %s %s\n' "$COOP" "$TAG" "$UP" > "$log"
-          if ! git -c commit.gpgsign=false merge --no-ff --no-edit -Xrenormalize "$UP" 2>&1 | tee -a "$log"; then
-            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/paths.txt"
-            if [[ -s "$RUNNER_TEMP/paths.txt" ]]; then
-              echo '### Arquivos em conflito' >> "$GITHUB_STEP_SUMMARY"
-              while IFS= read -r path; do
-                printf '::error file=%s::Conflito com %s\n' "$path" "$TAG"
-                printf -- '- %s\n' "$path" >> "$GITHUB_STEP_SUMMARY"
-              done < "$RUNNER_TEMP/paths.txt"
-              git diff --cc --no-color >> "$log"
-            else
-              echo "::error::O Git falhou antes de listar conflitos. Consulte o diagnóstico."
-            fi
-            exit 1
+          baseline=8d2f0f7830e407de238f8c1ec2cd6ce865a10d46
+          original=aeba8e0aa82c58608b03508836efce98dbfecd28
+          # Em versões descendentes, recriar primeiro a integração conhecida da beta.
+          targets=("$UP")
+          if [[ "$COOP" == "$original" && "$UP" != "$baseline" ]] && git merge-base --is-ancestor "$baseline" "$UP"; then
+            targets=("$baseline" "$UP")
           fi
+          for target in "${targets[@]}"; do
+            echo "Integrando $target" | tee -a "$log"
+            if git -c merge.conflictStyle=merge -c commit.gpgsign=false merge --no-ff --no-edit -Xrenormalize "$target" 2>&1 | tee -a "$log"; then
+              continue
+            fi
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/paths.txt"
+            if [[ ! -s "$RUNNER_TEMP/paths.txt" ]]; then
+              echo "::error::O Git falhou sem conflitos de conteúdo. Consulte o diagnóstico."
+              exit 1
+            fi
+            git diff --cc --no-color >> "$log"
+            if [[ "$target" == "$baseline" && "$(git rev-parse HEAD)" == "$original" && "$(git rev-parse MERGE_HEAD)" == "$baseline" ]]; then
+              cat > "$RUNNER_TEMP/resolve_coop.py" <<'PYTHON'
+          from pathlib import Path
+          import hashlib, re, subprocess as sp
+
+          app = "crates/omsi-app/src/"
+          sim = "crates/omsi-sim/src/people/"
+          foot, lan = app+"on_foot.rs", app+"view_sync/lan.rs"
+          others, doors = app+"on_foot/others.rs", sim+"entry_doors.rs"
+          tests, driver, task = (sim+f+".rs" for f in ("no_ticket_tests","pax_driver","pax_task"))
+          # Identificar os dois lados de cada bloco do diagnóstico, sem depender de linhas.
+          rules = {
+              ".gitattributes": ["0b40a03ef7c0b218"],
+              foot: ["faa872112546ef63", "3fce82f254727b65"],
+              lan: ["b1f836d6c697d43c", "0b1cc0245f2220c7"],
+              tests: ["466c27b4d145d8aa"],
+              driver: ["699eed6b02021740"],
+              task: ["d8cfd01c9d84e5d8", "c7d338c4026a63a3", "4c1da7545e1c3090"],
+          }
+          def check(ok, why):
+              if not ok:
+                  raise SystemExit("Correção interrompida: "+why)
+
+          def once(s, key, value):
+              check(s.count(key)==1, "contexto inesperado: "+key[:72])
+              return s.replace(key,value)
+
+          def combine(path, index, left, right):
+              if path == ".gitattributes":
+                  return right+"*.rgba binary\n*.o3d binary\n"
+              if path == foot:
+                  # remote_walkers agora é importada de others.rs.
+                  return left+"            crouch: f.kneel,\n" if index==0 else right
+              if path == lan:
+                  return left+"\n"+right if index==0 else right+left
+              if path == tests:
+                  return left+"\n"+right
+              if path == driver:
+                  return left.splitlines(True)[0]+right.split("\n",1)[1]
+              if path == task:
+                  if index==0:
+                      return right+left
+                  if index==1:
+                      return once(right,"p.stamper = bn.cabin.nearest_stamper(local);",
+                                  "p.stamper = card_stamper.or_else(|| bn.cabin.nearest_stamper(local));")
+                  # set_task_to_exit fica com a beta. A entrada mudou de módulo.
+                  return right
+              raise ValueError(path)
+
+          def resolve(path, text):
+              pattern = r"^<<<<<<< HEAD\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]+\n"
+              chunks = list(re.finditer(pattern,text,re.M|re.S))
+              ids = [hashlib.sha256((m[1]+"\0"+m[2]).encode()).hexdigest()[:16] for m in chunks]
+              check(ids==rules[path], f"{path} tem blocos desconhecidos {ids}")
+              for i,m in reversed(list(enumerate(chunks))):
+                  text = text[:m.start()]+combine(path,i,m[1],m[2])+text[m.end():]
+              return text
+
+          def adapt(files):
+              for path in rules:
+                  files[path] = resolve(path,files[path])
+              anchor = "            Some((bus, Some(k), at, _)) => AvatarCmd {"
+              files[others] = once(files[others], anchor, """            Some((bus, Some(k), at, bh)) if k as usize == COOP_SEAT => {
+                          let Some(a) = wk.aboard else { continue };
+                          let local = glam::Vec3::from(a.local);
+                          if !wk.seated || !local.is_finite() || local.abs().max_element() > 39.0 {
+                              continue;
+                          }
+                          let yaw = if wk.course.is_finite() { wk.course as f64 } else { heading - bh };
+                          AvatarCmd {
+                              seat: Some((bus, COOP_SEAT)),
+                              floor: Some(at.z),
+                              aboard: Some((bus, local)),
+                              ..AvatarCmd::standing(at, yaw)
+                          }
+                      }
+          """+anchor)
+              key = "        let is_buying = p.ticket == TICKET_BUY\n"
+              files[doors] = once(files[doors],key,key+
+                  "            && !(is_player && self.coop_br_fare.is_some() && self.coop_br_point.is_some())\n")
+              s = files[task]
+              # Preservar o caminho acessível e não deixar cobrança pendente ao usá-lo.
+              s = once(s,"if on_path {\n                    self.pax_mut(i).unwrap().ticket = TICKET_NONE;",
+                  """if on_path {
+                              let p = self.pax_mut(i).unwrap();
+                              p.ticket = TICKET_NONE;
+                              p.coop_card_fare = None;""")
+              s = once(s,"""p.pt_target = bn.cabin.in_group(
+                                          vec![bn.cabin.sale.and_then(|s| s.0)],
+                                          bn.cabin.group_at(p.pt),
+                                      )[0]""","""p.pt_target = if let Some((node, _)) = custom {
+                                          p.pt.filter(|&from| from == node || bn.cabin.route_next(from, node).is_some())
+                                              .map(|_| node)
+                                      } else {
+                                          bn.cabin.in_group(
+                                              vec![bn.cabin.sale.and_then(|s| s.0)],
+                                              bn.cabin.group_at(p.pt),
+                                          )[0]
+                                      };""")
+              key = "p.ticket = TICKET_NONE;\n                        self.route_to_place(i, bn);"
+              s = once(s,key,key.replace("                        self.route", "                        p.coop_card_fare = None;\n                        self.route"))
+              files[task] = s
+              for path, tokens in {
+                  foot: ["use others::remote_walkers;", "COOP_SEAT","custom.map(|s|(s.bus,s.hip)).or(f.inside)"],
+                  others: ["use super::*;", "fn remote_walkers(", "wk.crouch", "COOP_SEAT"],
+                  task: ["coop_card_stamper", "record_coop_card", "self.set_task_to_exit(", "entry.or_else(", "custom.map(", "self.fill_access_path("],
+                  driver: ["self.start_coop_br_sale(", "if br_fare.is_none()", "self.ticket_requests += 1;"],
+                  lan: ["coop_mesh.apply_hidden", "sync_vehicle_damage_within", "fn struggling("],
+                  tests: ["fn cooperative_br_fare_requires_explicit_exact_release", "fn only_the_drivers_own_sale"],
+              }.items():
+                  for token in tokens:
+                      check(token in files[path], path+" sem "+token)
+              for path,text in files.items():
+                  check(not re.search(r"^(<<<<<<< |=======\s*$|>>>>>>> )",text,re.M),path+" contém marcadores")
+              return files
+
+          if __name__ == "__main__":
+              pending = sp.check_output(["git","diff","--name-only","--diff-filter=U"],text=True)
+              check(set(pending.splitlines())==set(rules),"lista de conflitos diferente da prevista")
+              paths = [*rules,others,doors]
+              out = adapt({p:Path(p).read_text(encoding="utf8") for p in paths})
+              for path,data in out.items():
+                  Path(path).write_bytes(data.encode("utf8"))
+              sp.run(["git","add","--",*paths],check=True)
+              check(not sp.check_output(["git","ls-files","-u"]),"restaram conflitos no índice")
+              print("Dez blocos resolvidos em seis arquivos. Duas funções adaptadas nos módulos novos.")
+          PYTHON
+              if python -X utf8 "$(cygpath -w "$RUNNER_TEMP/resolve_coop.py")" 2>&1 | tee -a "$log"; then
+                git -c commit.gpgsign=false commit -m "Coop: integrar assentos e pagamento com openOMSI 0.3.66"
+                echo "Aplicadas as correções de compatibilidade da beta 0.3.66." >> "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+            fi
+            echo '### Arquivos em conflito' >> "$GITHUB_STEP_SUMMARY"
+            while IFS= read -r path; do
+              printf '::error file=%s::Revisar integração com %s\n' "$path" "$target"
+              printf -- '- %s\n' "$path" >> "$GITHUB_STEP_SUMMARY"
+            done < "$RUNNER_TEMP/paths.txt"
+            exit 1
+          done
           git merge-base --is-ancestor "$UP" HEAD
           git merge-base --is-ancestor "$COOP" HEAD
           echo "OPENOMSI_VERSION=${TAG#v}-prcoop" >> "$GITHUB_ENV"
