@@ -71,7 +71,7 @@ jobs:
           up=$(awk -v ref="refs/tags/$tag" '$2==ref {base=$1} $2==ref"^{}" {peeled=$1} END {print (peeled ? peeled : base)}' tags.txt)
           coop=$(gh api "repos/$GITHUB_REPOSITORY/commits/integracao-upstream" --jq .sha)
           [[ "$coop" =~ ^[0-9a-f]{40}$ && "$up" =~ ^[0-9a-f]{40}$ ]]
-          name="coop-windows-x64-$tag-r2-${coop:0:12}-${up:0:12}"
+          name="coop-windows-x64-$tag-r3-${coop:0:12}-${up:0:12}"
           echo "Coop: $coop • openOMSI: $up" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$FORCE" != true ]]; then
             for prefix in "$name" "falha-$name"; do
@@ -139,7 +139,7 @@ jobs:
               echo "::error::O Git falhou sem conflitos de conteúdo. Consulte o diagnóstico."
               exit 1
             fi
-            git diff --cc --no-color >> "$log"
+            git diff --cc --no-color --diff-filter=U >> "$log"
             if [[ "$target" == "$baseline" && "$(git rev-parse HEAD)" == "$original" && "$(git rev-parse MERGE_HEAD)" == "$baseline" ]]; then
               cat > "$RUNNER_TEMP/resolve_coop.py" <<'PYTHON'
           from pathlib import Path
@@ -198,9 +198,46 @@ jobs:
                   text = text[:m.start()]+combine(path,i,m[1],m[2])+text[m.end():]
               return text
 
+          avatar = sim+"avatar.rs"
+
           def adapt(files):
               for path in rules:
                   files[path] = resolve(path,files[path])
+              # E0063: separar a pose do avatar dos metadados de assentos físicos.
+              files[avatar] = once(files[avatar], """let s = if k == COOP_SEAT {
+                          let (aboard, hip) = cmd.aboard?;
+                          if aboard != b || !hip.is_finite() || !cmd.heading.is_finite() { return None; }
+                          super::cabin::Seat { pos: hip, floor: hip-Vec3::Z*0.45, rot: cmd.heading as f32,
+                              seated: true, height: 0.45, omsi_seat: 0, switch_var: None, taken_var: None, group: 0 }
+                      } else { bn.cabin.seats.get(k)?.clone() };
+                      Some((b, s, bn))""", """// Only pose data belongs to an avatar. The conductor has no physical cabin seat.
+                      struct AvatarSeatPose {
+                          pos: Vec3,
+                          rot: f32,
+                          seated: bool,
+                          height: f32,
+                      }
+                      let s = if k == COOP_SEAT {
+                          let (aboard, hip) = cmd.aboard?;
+                          if aboard != b || !hip.is_finite() || !cmd.heading.is_finite() {
+                              return None;
+                          }
+                          AvatarSeatPose {
+                              pos: hip,
+                              rot: cmd.heading as f32,
+                              seated: true,
+                              height: 0.45,
+                          }
+                      } else {
+                          let seat = bn.cabin.seats.get(k)?;
+                          AvatarSeatPose {
+                              pos: seat.pos,
+                              rot: seat.rot,
+                              seated: seat.seated,
+                              height: seat.height,
+                          }
+                      };
+                      Some((b, s, bn))""")
               anchor = "            Some((bus, Some(k), at, _)) => AvatarCmd {"
               files[others] = once(files[others], anchor, """            Some((bus, Some(k), at, bh)) if k as usize == COOP_SEAT => {
                           let Some(a) = wk.aboard else { continue };
@@ -259,17 +296,17 @@ jobs:
           if __name__ == "__main__":
               pending = sp.check_output(["git","diff","--name-only","--diff-filter=U"],text=True)
               check(set(pending.splitlines())==set(rules),"lista de conflitos diferente da prevista")
-              paths = [*rules,others,doors]
+              paths = [*rules,others,doors,avatar]
               out = adapt({p:Path(p).read_text(encoding="utf8") for p in paths})
               for path,data in out.items():
                   Path(path).write_bytes(data.encode("utf8"))
               sp.run(["git","add","--",*paths],check=True)
               check(not sp.check_output(["git","ls-files","-u"]),"restaram conflitos no índice")
-              print("Dez blocos resolvidos em seis arquivos. Duas funções adaptadas nos módulos novos.")
+              print("Dez blocos resolvidos em seis arquivos. Módulos novos e pose do avatar adaptados (R3).")
           PYTHON
               if python -X utf8 "$(cygpath -w "$RUNNER_TEMP/resolve_coop.py")" 2>&1 | tee -a "$log"; then
                 git -c commit.gpgsign=false commit -m "Coop: integrar assentos e pagamento com openOMSI 0.3.66"
-                echo "Aplicadas as correções de compatibilidade da beta 0.3.66." >> "$GITHUB_STEP_SUMMARY"
+                echo "R3 • Conflitos resolvidos e pose do cobrador adaptada para a beta 0.3.66." >> "$GITHUB_STEP_SUMMARY"
                 continue
               fi
             fi
@@ -294,7 +331,7 @@ jobs:
         run: |
           set -euo pipefail
           RUNNER_TEMP=$(cygpath -u "$RUNNER_TEMP")
-          cargo build --locked --release --target x86_64-pc-windows-msvc -p omsi-app 2>&1 | tee "$RUNNER_TEMP/coop-cargo.txt"
+          cargo build --color never --locked --release --target x86_64-pc-windows-msvc -p omsi-app 2>&1 | tee "$RUNNER_TEMP/coop-cargo.txt"
       - name: Empacotar executável, plugin e código correspondente
         run: |
           set -euo pipefail
