@@ -1,28 +1,34 @@
 name: Cooperativo - Windows x64
+
 on:
   push:
-    branches: [integracao-upstream]
+    branches:
+      - integracao-upstream
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
+
 permissions:
   contents: read
   actions: read
+
 concurrency:
   group: cooperativo-windows
   cancel-in-progress: false
+
 jobs:
   build:
     if: github.repository != 'openOMSI-org/openOMSI'
     runs-on: windows-latest
     timeout-minutes: 120
-    steps:
 
-   - uses: actions/checkout@v7
-  with:
-    ref: integracao-upstream
-    fetch-depth: 0
-    persist-credentials: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: integracao-upstream
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Check upstream and existing artifact
         id: plan
         shell: bash
@@ -40,6 +46,7 @@ jobs:
           name="coop-windows-x64-${local_sha:0:12}-${upstream:0:12}"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+
           if [[ "$EVENT" == schedule ]]; then
             count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | .id" | wc -l)
             if [[ "$count" -gt 0 ]]; then
@@ -48,7 +55,9 @@ jobs:
               exit 0
             fi
           fi
+
           echo 'build=true' >> "$GITHUB_OUTPUT"
+
       - name: Merge upstream in temporary checkout
         if: steps.plan.outputs.build == 'true'
         shell: bash
@@ -58,7 +67,8 @@ jobs:
         run: |
           set -euo pipefail
           git config user.name 'Cooperativo CI'
-                    git config user.email 'coop-ci@users.noreply.github.com'
+          git config user.email 'coop-ci@users.noreply.github.com'
+
           if ! git -c commit.gpgsign=false merge --no-edit --no-ff "$UPSTREAM_SHA"; then
             echo "========== GIT STATUS =========="
             git status --short
@@ -75,24 +85,29 @@ jobs:
             echo "::error::Conflito com upstream. Nenhuma branch foi alterada."
             exit 1
           fi
+
           # Keep the test-build marker understood by the upstream updater.
           version="${UPSTREAM_TAG#v}"
           echo "OPENOMSI_VERSION=${version}-prcoop" >> "$GITHUB_ENV"
           git rev-parse HEAD
+
       - uses: dtolnay/rust-toolchain@stable
         if: steps.plan.outputs.build == 'true'
         with:
           targets: x86_64-pc-windows-msvc
+
       - uses: Swatinem/rust-cache@v2
         if: steps.plan.outputs.build == 'true'
         with:
           key: coop-windows-x64
+
       - name: Build game
         if: steps.plan.outputs.build == 'true'
         shell: pwsh
         run: |
           cargo build --locked --release --target x86_64-pc-windows-msvc -p omsi-app
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Package update and corresponding source
         if: steps.plan.outputs.build == 'true'
         shell: pwsh
@@ -112,6 +127,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash dist/coop/openomsi.exe -Algorithm SHA256).Hash | Set-Content dist/coop/SHA256-exe.txt
           'Experimental update for an existing compatible OpenOMSI install. Keep data and textures backups. Not a standalone installer.' | Set-Content dist/coop/README-UPDATE.txt
+
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.build == 'true'
         with:
