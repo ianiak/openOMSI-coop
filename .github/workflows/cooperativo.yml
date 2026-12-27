@@ -1,104 +1,183 @@
 name: Cooperativo - Windows x64
+run-name: Coop Windows x64 • ${{ inputs.tag || (github.event_name == 'push' && 'v0.3.66') || 'verificar atualizações' }}
 on:
   push:
     branches: [cooperativo]
+    paths: ['.github/workflows/cooperativo.yml']
   schedule:
-    - cron: '23 */6 * * *'
+    - cron: '13,43 * * * *'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag oficial (ex. v0.3.66). Vazio usa a maior versão numérica, incluindo betas.'
+        required: false
+        type: string
+      force:
+        description: 'Recompilar mesmo com pacote disponível'
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
 concurrency:
   group: cooperativo-windows
   cancel-in-progress: false
+
 jobs:
-  build:
-    if: github.ref == 'refs/heads/cooperativo' && github.repository != 'openOMSI-org/openOMSI'
-    runs-on: windows-latest
-    timeout-minutes: 120
+  plan:
+    if: github.repository == 'ianiak/openOMSI-coop' && github.ref == 'refs/heads/cooperativo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.select.outputs.build }}
+      tag: ${{ steps.select.outputs.tag }}
+      coop: ${{ steps.select.outputs.coop }}
+      upstream: ${{ steps.select.outputs.upstream }}
+      name: ${{ steps.select.outputs.name }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Check upstream and existing artifact
-        id: plan
+      - name: Selecionar a tag oficial e conferir os pacotes existentes
+        id: select
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git +refs/heads/main:refs/remotes/upstream/main
-          upstream=$(git rev-parse refs/remotes/upstream/main)
-          local_sha=$(git rev-parse HEAD)
-          name="coop-windows-x64-${local_sha:0:12}-${upstream:0:12}"
-          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          if [[ "$EVENT" == schedule ]]; then
-            count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | .id" | wc -l)
-            if [[ "$count" -gt 0 ]]; then
-              echo 'build=false' >> "$GITHUB_OUTPUT"
-              echo 'Already built this source pair.'
-              exit 0
-            fi
+          repo=https://github.com/openOMSI-org/openOMSI.git
+          floor=v0.3.66
+          git ls-remote --tags "$repo" 'v*' > tags.txt
+          versions=$(awk '{sub(/^refs\/tags\//,"",$2); if ($2 ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/) print $2}' tags.txt | sort -Vu)
+          [[ -n "$versions" ]] || { echo "::error::Nenhuma tag numérica encontrada"; exit 1; }
+          latest=$(tail -1 <<< "$versions")
+          tag=$REQUESTED
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then tag=$floor; fi
+          if [[ -z "$tag" ]]; then
+            tag=$latest
+            if [[ $(printf '%s\n' "$floor" "$latest" | sort -V | head -1) != "$floor" ]]; then tag=$floor; fi
           fi
-          echo 'build=true' >> "$GITHUB_OUTPUT"
-      - name: Merge upstream in temporary checkout
-        if: steps.plan.outputs.build == 'true'
-        shell: bash
-        env:
-          UPSTREAM_SHA: ${{ steps.plan.outputs.upstream }}
-        run: |
-          set -euo pipefail
-          git config user.name 'Cooperativo CI'
-          git config user.email 'coop-ci@users.noreply.github.com'
-          if ! git -c commit.gpgsign=false merge --no-edit --no-ff "$UPSTREAM_SHA"; then
-            git status --short
-            echo '::error::Conflito com upstream. Revise o merge localmente; nenhuma branch foi alterada.'
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Use vX.Y.Z"; exit 1; }
+          echo "Maior tag numérica encontrada: $latest. Alvo: $tag." >> "$GITHUB_STEP_SUMMARY"
+          if [[ $(printf '%s\n' "$floor" "$tag" | sort -V | head -1) != "$floor" ]]; then
+            echo "::error::Versão anterior a $floor"
             exit 1
           fi
-          # Keep the test-build marker understood by the upstream updater.
-          version=$(sh scripts/version.sh)
-          echo "OPENOMSI_VERSION=${version}-prcoop" >> "$GITHUB_ENV"
-          git rev-parse HEAD
+          if ! grep -Fxq "$tag" <<< "$versions"; then
+            echo "Aguardando $tag. Nenhum pacote foi gerado." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Tag $tag ausente. O agendamento verificará novamente."
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+            exit 0
+          fi
+          up=$(awk -v ref="refs/tags/$tag" '$2==ref {base=$1} $2==ref"^{}" {peeled=$1} END {print (peeled ? peeled : base)}' tags.txt)
+          coop=$(gh api "repos/$GITHUB_REPOSITORY/commits/integracao-upstream" --jq .sha)
+          [[ "$coop" =~ ^[0-9a-f]{40}$ && "$up" =~ ^[0-9a-f]{40}$ ]]
+          name="coop-windows-x64-$tag-${coop:0:12}-${up:0:12}"
+          echo "Coop: $coop • openOMSI: $up" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$FORCE" != true ]]; then
+            for prefix in "$name" "falha-$name"; do
+              if [[ "$prefix" == falha-* && "$GITHUB_EVENT_NAME" != schedule ]]; then continue; fi
+              count=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$prefix&per_page=100" --jq '[.artifacts[] | select(.expired == false)] | length')
+              if (( count > 0 )); then
+                if [[ "$prefix" == falha-* ]]; then
+                  echo "Tentativa anterior falhou. Nova tentativa após expirar o diagnóstico (1 dia), por execução manual ou após mudança de código." >> "$GITHUB_STEP_SUMMARY"
+                else
+                  echo "Pacote já disponível: $name" >> "$GITHUB_STEP_SUMMARY"
+                fi
+                exit 0
+              fi
+            done
+          fi
+          printf 'tag=%s\ncoop=%s\nupstream=%s\nname=%s\nbuild=true\n' "$tag" "$coop" "$up" "$name" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    name: Windows x64 • ${{ needs.plan.outputs.tag }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      COOP: ${{ needs.plan.outputs.coop }}
+      UP: ${{ needs.plan.outputs.upstream }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.coop }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Integrar em cópia temporária
+        run: |
+          set -euo pipefail
+          RUNNER_TEMP=$(cygpath -u "$RUNNER_TEMP")
+          [[ $(git rev-parse HEAD) == "$COOP" ]]
+          git fetch --no-tags https://github.com/openOMSI-org/openOMSI.git "refs/tags/$TAG"
+          [[ $(git rev-parse 'FETCH_HEAD^{commit}') == "$UP" ]] || { echo "::error::A tag mudou durante a execução"; exit 1; }
+          git config user.name 'Cooperativo CI'
+          git config user.email 'coop-ci@users.noreply.github.com'
+          log="$RUNNER_TEMP/coop-merge.txt"
+          printf 'Coop: %s\nopenOMSI: %s %s\n' "$COOP" "$TAG" "$UP" > "$log"
+          if ! git -c commit.gpgsign=false merge --no-ff --no-edit -Xrenormalize "$UP" 2>&1 | tee -a "$log"; then
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/paths.txt"
+            if [[ -s "$RUNNER_TEMP/paths.txt" ]]; then
+              echo '### Arquivos em conflito' >> "$GITHUB_STEP_SUMMARY"
+              while IFS= read -r path; do
+                printf '::error file=%s::Conflito com %s\n' "$path" "$TAG"
+                printf -- '- %s\n' "$path" >> "$GITHUB_STEP_SUMMARY"
+              done < "$RUNNER_TEMP/paths.txt"
+              git diff --cc --no-color >> "$log"
+            else
+              echo "::error::O Git falhou antes de listar conflitos. Consulte o diagnóstico."
+            fi
+            exit 1
+          fi
+          git merge-base --is-ancestor "$UP" HEAD
+          git merge-base --is-ancestor "$COOP" HEAD
+          echo "OPENOMSI_VERSION=${TAG#v}-prcoop" >> "$GITHUB_ENV"
+          echo "Merge temporário: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.plan.outputs.build == 'true'
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-        if: steps.plan.outputs.build == 'true'
         with:
           key: coop-windows-x64
-      - name: Build game
-        if: steps.plan.outputs.build == 'true'
-        shell: pwsh
+      - name: Compilar o jogo
         run: |
-          cargo build --locked --release --target x86_64-pc-windows-msvc -p omsi-app
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package update and corresponding source
-        if: steps.plan.outputs.build == 'true'
-        shell: pwsh
-        env:
-          UPSTREAM_SHA: ${{ steps.plan.outputs.upstream }}
+          set -euo pipefail
+          RUNNER_TEMP=$(cygpath -u "$RUNNER_TEMP")
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p omsi-app 2>&1 | tee "$RUNNER_TEMP/coop-cargo.txt"
+      - name: Empacotar executável, plugin e código correspondente
         run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force dist/coop/plugins/cooperativo | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/openomsi.exe dist/coop/
-          foreach ($file in @('main.lua','catraca.wav','roleta.wav','textures')) {
-            Copy-Item "plugins/cooperativo/$file" dist/coop/plugins/cooperativo/ -Recurse
-          }
-          Copy-Item LICENSE dist/coop/
-          $merged = (git rev-parse HEAD).Trim()
-          @("Cooperativo: $env:GITHUB_SHA", "Upstream: $env:UPSTREAM_SHA", "Merged: $merged", "Version: $env:OPENOMSI_VERSION") | Set-Content dist/coop/BUILD.txt
-          git archive --format=zip --output=dist/coop/source.zip HEAD
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          (Get-FileHash dist/coop/openomsi.exe -Algorithm SHA256).Hash | Set-Content dist/coop/SHA256-exe.txt
-          'Experimental update for an existing compatible OpenOMSI install. Keep data and textures backups. Not a standalone installer.' | Set-Content dist/coop/README-UPDATE.txt
-      - uses: actions/upload-artifact@v4
-        if: steps.plan.outputs.build == 'true'
+          set -euo pipefail
+          out="$(cygpath -u "$RUNNER_TEMP")/pacote-coop"
+          mkdir -p "$out/plugins/cooperativo"
+          cp target/x86_64-pc-windows-msvc/release/openomsi.exe "$out/"
+          cp -R plugins/cooperativo/{main.lua,catraca.wav,roleta.wav,textures} "$out/plugins/cooperativo/"
+          cp LICENSE "$out/"
+          test -s "$out/openomsi.exe"
+          test -s "$out/plugins/cooperativo/main.lua"
+          git archive --format=zip HEAD > "$out/source.zip"
+          printf 'Cooperativo: %s\nUpstream: %s %s\nMerged: %s\nVersion: %s\n' "$COOP" "$TAG" "$UP" "$(git rev-parse HEAD)" "$OPENOMSI_VERSION" > "$out/BUILD.txt"
+          echo "Atualização experimental para openOMSI $TAG. Faça backup antes de copiar. Requer instalação compatível." > "$out/README-UPDATE.txt"
+          sha256sum "$out/openomsi.exe" | cut -d' ' -f1 > "$out/SHA256-exe.txt"
+      - name: Disponibilizar pacote
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.plan.outputs.name }}
-          path: dist/coop/
+          name: ${{ needs.plan.outputs.name }}
+          path: ${{ runner.temp }}/pacote-coop/
           if-no-files-found: error
           retention-days: 14
+          overwrite: ${{ inputs.force == true }}
+      - name: Guardar diagnóstico de falha
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: falha-${{ needs.plan.outputs.name }}
+          path: |
+            ${{ runner.temp }}/coop-merge.txt
+            ${{ runner.temp }}/coop-cargo.txt
+          if-no-files-found: warn
+          retention-days: 1
+          overwrite: true
